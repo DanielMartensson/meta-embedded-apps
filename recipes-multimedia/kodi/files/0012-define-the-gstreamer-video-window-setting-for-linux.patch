@@ -1,0 +1,16 @@
+--- a/system/settings/linux.xml
++++ b/system/settings/linux.xml
+@@ -175,6 +175,13 @@
+           <default>false</default>
+           <control type="toggle" />
+         </setting>
++        <setting id="videoplayer.usegstreamerwindow" type="boolean" label="13431" help="36172">
++          <requirement>HAS_GLES</requirement>
++          <visible>false</visible>
++          <level>2</level>
++          <default>true</default>
++          <control type="toggle" />
++        </setting>
+         <setting id="videoplayer.useprimedecoderforhw" type="boolean" parent="videoplayer.useprimedecoder" label="13438" help="36172">
+           <requirement>HAS_GLES</requirement>
+           <visible>false</visible>

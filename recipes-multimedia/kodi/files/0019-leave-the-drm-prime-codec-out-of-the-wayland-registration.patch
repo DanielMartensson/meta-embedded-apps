@@ -1,0 +1,23 @@
+--- a/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
++++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
+@@ -12,7 +12,6 @@
+ #include "cores/RetroPlayer/process/RPProcessInfo.h"
+ #include "cores/RetroPlayer/rendering/VideoRenderers/RPRendererDMA.h"
+ #include "cores/RetroPlayer/rendering/VideoRenderers/RPRendererOpenGLES.h"
+-#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecDRMPRIME.h"
+ #include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.h"
+ #include "cores/VideoPlayer/VideoRenderers/HwDecRender/RendererDRMPRIMEGLES.h"
+ #include "cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.h"
+@@ -45,7 +44,11 @@
+ 
+   CLinuxRendererGLES::Register();
+ 
+-  CDVDVideoCodecDRMPRIME::Register();
++  // the DRM-prime codec is left out of this build's registration on purpose:
++  // it drives ffmpeg, and the point of this recipe is that the board's own
++  // decoder is the only thing that decodes video here. The DRM renderer next
++  // to it stays registered: it is a presentation path, and nothing hands it a
++  // frame now that no codec produces one.
+   CDVDVideoCodecGStreamer::Register();
+   CRendererDRMPRIMEGLES::Register();
+ 
