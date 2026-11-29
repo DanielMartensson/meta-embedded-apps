@@ -1,0 +1,10 @@
+--- a/xbmc/settings/Settings.h
++++ b/xbmc/settings/Settings.h
+@@ -132,6 +132,7 @@
+   static constexpr auto SETTING_VIDEOPLAYER_USEVTB = "videoplayer.usevtb";
+   static constexpr auto SETTING_VIDEOPLAYER_USEPRIMEDECODER = "videoplayer.useprimedecoder";
+   static constexpr auto SETTING_VIDEOPLAYER_USEGSTREAMERDECODE = "videoplayer.usegstreamerdecode";
++  static constexpr auto SETTING_VIDEOPLAYER_USEGSTREAMERWINDOW = "videoplayer.usegstreamerwindow";
+   static constexpr auto SETTING_VIDEOPLAYER_USESTAGEFRIGHT = "videoplayer.usestagefright";
+   static constexpr auto SETTING_VIDEOPLAYER_LIMITGUIUPDATE = "videoplayer.limitguiupdate";
+   static constexpr auto SETTING_VIDEOPLAYER_SUPPORTMVC = "videoplayer.supportmvc";

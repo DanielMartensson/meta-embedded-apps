@@ -1,0 +1,375 @@
+--- /dev/null
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.h
+@@ -0,0 +1,372 @@
++/*
++ *  Copyright (C) 2024 Team Kodi
++ *  This file is part of Kodi - https://kodi.tv
++ *
++ *  SPDX-License-Identifier: GPL-2.0-or-later
++ *  See LICENSES/README.md for more information.
++ */
++
++#pragma once
++
++#include "cores/VideoPlayer/Buffers/VideoBuffer.h"
++#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodec.h"
++#include "cores/VideoPlayer/DVDStreamInfo.h"
++#include "utils/BitstreamConverter.h"
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++#include <cstdio>
++#include <memory>
++#include <string>
++
++class CDVDVideoCodecGStreamer : public CDVDVideoCodec
++{
++public:
++  explicit CDVDVideoCodecGStreamer(CProcessInfo& processInfo);
++  ~CDVDVideoCodecGStreamer() override;
++
++  static std::unique_ptr<CDVDVideoCodec> Create(CProcessInfo& processInfo);
++  static void Register();
++
++  bool Open(CDVDStreamInfo& hints, CDVDCodecOptions& options) override;
++  bool AddData(const DemuxPacket& packet) override;
++  void Reset() override;
++  CDVDVideoCodec::VCReturn GetPicture(VideoPicture* pVideoPicture) override;
++  const char* GetName() override { return m_name.c_str(); }
++  unsigned GetAllowedReferences() override { return 5; }
++  void SetCodecControl(int flags) override;
++
++  // True while the frames of this codec are being shown by a sink of their own
++  // instead of being drawn by Kodi. That is how the renderers know to leave a
++  // frame out of their textures and their draw; see BuildPipeline, which is
++  // where the sink that shows them is put into the pipeline.
++  static bool IsWindowInUse();
++
++  // Called from the probe on the decoder's output pad, on the streaming thread.
++  // Everything the picture the player is about to be handed needs is taken here
++  // - the stamp, the size, the format - and the counter goes last, so the
++  // player's thread never reads a half-written frame description.
++  void NoteHandedFrame(int64_t pts,
++                       int64_t dts,
++                       int width,
++                       int height,
++                       const char* format)
++  {
++    if (width > 0 && height > 0)
++    {
++      m_shownWidth = width;
++      m_shownHeight = height;
++    }
++    if (format && format[0] != '\0')
++    {
++      int written = std::snprintf(m_shownFormat, sizeof(m_shownFormat), "%s", format);
++      (void)written;
++    }
++    m_shownPts = pts;
++    m_shownDts = dts;
++    m_shownStamped = true;
++    m_shownSeq.fetch_add(1, std::memory_order_release);
++  }
++
++  // True while a sink of their own is in this codec's pipeline rather than the
++  // appsink Kodi pulls its frames from. It is the case in which a frame's
++  // running time may be rewritten on its way downstream: with an appsink the
++  // player is told Kodi's own packet stamps and the buffer keeps the media's.
++  bool ShowsOwnFrames() const { return m_displaySink != nullptr; }
++
++  // Called from the same probe, on the streaming thread: decides what running
++  // time the frame that is passing carries. It returns 0 when there is no stamp
++  // to talk about, which the caller reads as "pass the frame on unchanged"; a
++  // negative running time is never handed downstream, because a sink that syncs
++  // would spend the rest of the film waiting for a clock it has already passed.
++  // The anchor is the first stamped frame of this pipeline, so a pipeline built
++  // again behind a seek starts its seconds over with it, and the difference
++  // between the media's seconds and the clock's is kept for the per second
++  // line: that number is how far ahead of the wall clock the newest frame the
++  // sink was given has run - the panel's position, which the feeding side steers
++  // (see AddData) and Kodi paces the sound against.
++  int64_t ReanchorStamp(int64_t mediaNs, int64_t clockNs, bool haveClock)
++  {
++    if (mediaNs <= 0)
++      return 0;
++
++    if (!m_stampBaseSet)
++    {
++      m_stampBaseSet = true;
++      m_stampClockBase = haveClock ? clockNs : 0;
++      m_stampMediaBase = mediaNs;
++    }
++
++    // the lead is measured the same way whatever mode the run is in: how far
++    // ahead of the clock the media's own seconds had got by this frame. Both
++    // numbers are counted from their own beginning - the clock the element
++    // reports is a monotonic one, not the film's - so only the difference of
++    // their elapsed seconds means anything, and that difference is the panel's
++    // position.
++    const int64_t mediaOn = mediaNs - m_stampMediaBase;
++    const int64_t clockOn = haveClock ? clockNs - m_stampClockBase : mediaOn;
++    m_lastLeadMs = static_cast<double>(mediaOn - clockOn) / 1000000.0;
++
++    if (m_restampMode == 2 && haveClock)
++      return clockNs < 0 ? 0 : clockNs;
++
++    // a frame behind the first one of this pipeline is given the front of the
++    // clock rather than a negative running time, which a sink would read as a
++    // frame that is minutes late
++    return mediaOn < 0 ? 0 : mediaOn;
++  }
++
++  // Where the panel stands against the wall, measured the only way that can
++  // mean anything: the running time the frame carries against the moment it
++  // passed, both from the first frame this pipeline handed over. The clock the
++  // element reports cannot be used for this - it is the pipeline's own, and
++  // measured against it the panel appeared to sit 41 ms behind the wall while
++  // it was in fact showing the film 8 per cent fast. Called from the probe,
++  // on the streaming thread, with the wall moment taken there; the feeding side
++  // steers the result - see AddData.
++  void NoteWallLead(int64_t mediaNs, int64_t wallNs)
++  {
++    if (mediaNs <= 0 || wallNs <= 0)
++      return;
++    if (!m_wallBaseSet)
++    {
++      m_wallBaseSet = true;
++      m_wallBaseNs = wallNs;
++      m_wallMediaBase = mediaNs;
++    }
++    const int64_t mediaOn = mediaNs - m_wallMediaBase;
++    const int64_t wallOn = wallNs - m_wallBaseNs;
++    m_panelLeadMs.store((mediaOn - wallOn) / 1000000, std::memory_order_relaxed);
++  }
++
++protected:
++  bool BuildPipeline();
++  void TearDownPipeline();
++  void DrainSink();
++  void HideWindow();
++  void SetPictureParams(VideoPicture* pVideoPicture);
++  void UpdateProcessInfo();
++  void CountFrame();
++
++  CDVDStreamInfo m_hints;
++  CProcessInfo& m_processInfo;
++  std::string m_name;
++  int m_codecControlFlags = 0;
++  double m_DAR = 1.0;
++  bool m_opened = false;
++  int m_width = 0;
++  int m_height = 0;
++  int64_t m_pts;
++  int64_t m_dts;
++  std::unique_ptr<CBitstreamConverter> m_bitstream;
++
++  // the decode-rate counter: one LOGDEBUG line a second, which is what the
++  // frame-rate claim is read off; the line only appears under --debug.
++  // the two millisecond sums are what the frame's time went on: the wait for
++  // the sink to have a picture, and the copy out of it
++  std::chrono::steady_clock::time_point m_fpsSince{};
++  int m_fpsFrames = 0;
++  // How much of the second the feeding side spent holding packets back to the
++  // film's own schedule: the demux thread is the one that sleeps, so this is
++  // also how much later the sound's packets are read, which is worth knowing
++  // before any of it is blamed on the picture.
++  int m_holdMs = 0;
++  int m_holdCount = 0;
++  // The panel's own rate is not Kodi's pull rate: with a sink in the pipeline
++  // the pictures the decoder hands over are painted whether or not Kodi asks
++  // for them, so the running counter of handed frames is snapshotted here and
++  // its difference is the number a claim about the panel's frame rate is read
++  // off.
++  int64_t m_fpsShownBase = 0;
++  double m_pullMs = 0.0;
++  double m_copyMs = 0.0;
++  // the milliseconds the window system spent writing the frame into the
++  // compositor's shared memory, which is the pass that has to fit in a frame
++  double m_showMs = 0.0;
++
++  // who feeds whom: the packets pushed into the appsrc, the pulls asked of the
++  // sink and the pulls that came back empty say together whether the demuxer,
++  // the decoder or the player's own loop is the one that sets the pace. A low
++  // fed count with a high empty count means the decoder is fast and starved;
++  // a low fed count with almost no pulls means the player thread never asked.
++  int m_fpsFed = 0;
++  int m_fpsPulls = 0;
++  int m_fpsEmpty = 0;
++
++  // once the appsrc is told the stream ended it refuses every further push with
++  // GST_FLOW_EOS, so the codec has to know that a drain happened to rebuild
++  bool m_eosSent = false;
++  bool m_firstFrameLogged = false;
++
++  // The video window switch, videoplayer.usegstreamerwindow. With it on, the
++  // frames leave the pipeline through a wayland sink that shows them in a
++  // window of its own rather than being uploaded and drawn by Kodi, which keeps
++  // the picture off Kodi's texture upload, its shader draw and its surface. The
++  // window system's pointer is kept as a plain void* for the same reason as the
++  // elements below: its header is not this file's business.
++  bool m_useWindow = false;
++  bool m_windowShown = false;
++  void* m_window = nullptr; // KODI::WINDOWING::WAYLAND::CWinSystemWayland*
++
++  // The other end of the pipeline while the switch is on: the wayland sink
++  // that shows the frames. It is the only consumer of the decoder's frames -
++  // a tee under this board's decoder was measured at five pictures a second
++  // against sixty-three without one - so the player reads the frame the sink
++  // has just shown rather than a second copy of the stream. The sink owns the
++  // window it makes, and it is made and taken down with the rest of the
++  // pipeline.
++  void* m_displaySink = nullptr; // GstWaylandSink*, the waylandsink
++
++  // A seek is a rebuild, not an ending: the pipeline behind the sink is taken
++  // down and another one built, and for the length of that the panel still has
++  // a picture to show - the last frame the sink rendered. Kodi's renderer is
++  // therefore left told that the video window is in use across such a rebuild,
++  // so it does not draw its own stale quad into the hole and black the film
++  // out for the second the seek takes. Close and the destructor clear it as
++  // they always did.
++  bool m_reopening = false;
++
++  // True when the sink was given Kodi's own video surface rather than being
++  // left to open a fullscreen window of its own. It decides two things later
++  // on: the sink is not asked for fullscreen, and the frame's size is used to
++  // set the sink's render rectangle and to cut Kodi's hole at the same
++  // rectangle - see GetPicture, which is where the size first becomes known.
++  bool m_embedded = false;
++
++  // Which of Kodi's two surfaces the sink was given: the video sub-surface
++  // (the default, the one that can sit below Kodi's pixels so the OSD stays
++  // over the picture) or Kodi's main window surface (KODI_GST_EMBED=main, the
++  // arrangement an embedding application always uses). The main one needs no
++  // priming and puts the picture above Kodi's own draw, so the two are
++  // measured rather than assumed.
++  bool m_embedMain = false;
++
++  // The size the sink's render rectangle and Kodi's hole were last cut for.
++  // Kept separately from the stream's own size on purpose: the codec knows that
++  // from the hints before a frame has been drawn, and comparing against it
++  // skips the cut - measured as a black panel.
++  bool m_rectSet = false;
++  int m_rectWidth = 0;
++  int m_rectHeight = 0;
++
++  // The sink shows a frame as soon as it is given one, so the film's own speed
++  // is kept on the feeding side: a packet further ahead in the film than
++  // m_pushAheadMs is held until it is due (see AddData). That is what lets the
++  // decoder work ahead of the clock instead of being asked for exactly one
++  // picture per turn of the player's loop. The anchor moves with the stream:
++  // after a pause, a rebuild or a jump backwards, the next packet is due at
++  // once, so nothing bursts to catch up.
++  bool m_sinkUnpaced = false;
++  bool m_pushAnchorSet = false;
++  // The ceiling on how far the feeding side may run ahead of the clock when the
++  // panel reports it is behind: KODI_GST_PUSH_AHEAD sets it in milliseconds, and
++  // it defaults to three hundred - about five frames of a sixty-picture film.
++  int m_pushAheadMs = 300;
++  // What the panel should sit ahead of the film's clock, in milliseconds. The
++  // sink paints a frame the moment it arrives and the compositor needs one
++  // display cycle to put those pixels on the panel, while Kodi paces the sound
++  // on that same clock and the audio sink holds about a cycle of its own - so
++  // the picture and the sound land together when the newest frame handed over
++  // is the film's own now. KODI_GST_TARGET_LEAD changes it.
++  int m_targetLeadMs = 0;
++  // Unless KODI_GST_FOLLOW_SOUND asks for it, the target stays the wall: that is
++  // the shape the seat was watched in and found in sync, so it is what ships. With
++  // the variable set, the target becomes the sound's own position instead - the
++  // audio sink measures how far behind the wall its speakers are (kodi_audio_lag_ms,
++  // see the codec source) and the panel is held back to match, which is what puts
++  // the picture where the sound is rather than where the wall is.
++  bool m_targetLeadFromSound = false;
++  // The sound's own measurement, in milliseconds behind the wall, refreshed with
++  // the panel's numbers and printed beside them.
++  int64_t m_audioLagMs = 0;
++  // How far the feeding side is currently offset from the film's own schedule:
++  // the closed loop below moves this by the error the panel reports, negative
++  // meaning it may run ahead by up to the ceiling above.
++  int64_t m_pushPhaseMs = 0;
++  int64_t m_pushAnchorPts = 0;
++  int64_t m_pushLeadPts = 0;
++  std::chrono::steady_clock::time_point m_pushAnchorWall;
++  std::chrono::steady_clock::time_point m_lastPushWall;
++
++  // The panel's own report of where it is: the running time of the newest frame
++  // it was given, against the wall clock, in milliseconds. Written by ReanchorStamp
++  // where a stamped frame passes the pad above the sink, read by the feeding side,
++  // which steers this number to the target above. A film the board cannot decode
++  // at its own rate keeps this number at the target anyway - the decoder drops
++  // pictures instead of drifting behind the clock - which is why the sound stays
++  // with the picture rather than ahead of it.
++  std::atomic<int64_t> m_panelLeadMs{0};
++  // The two ends of the wall measurement above, taken at the first frame this
++  // pipeline handed over: its running time and the wall moment. Set from the
++  // streaming thread alone, and reset with the pipeline.
++  bool m_wallBaseSet = false;
++  int64_t m_wallBaseNs = 0;
++  int64_t m_wallMediaBase = 0;
++
++  // See EmbedSinkInVideoWindow in the source: the display-handle context and
++  // the surface, in that order, which is the pair that makes the sink draw
++  // inside Kodi's window. Returns false, with one line in the log saying why,
++  // when any half of the pair is not there, and the sink is then left in the
++  // shape the two rounds before this one played.
++  bool EmbedSinkInVideoWindow();
++
++  // Which running time a frame carries on its way to the sink. A sink that
++  // syncs waits for its clock to reach the frame's stamp before it renders, and
++  // Kodi's demuxer reads ahead of the panel by as much as its stream cache holds
++  // - measured at 419 packets pushed inside a 23 s window in which one frame
++  // arrived - so a frame can arrive with a stamp seconds ahead of the wall clock
++  // and the sink waits that whole lead out. Measured as one picture per many
++  // seconds and then a burst of sixty. media (what the round before this one did)
++  // keeps Kodi's own stamps; wall stamps every frame at the moment it arrives,
++  // which removes the wait and so says, on the seat, whether the sink's clock
++  // was the thing holding the decoder back. KODI_GST_RESTAMP names the mode and
++  // KODI_GST_SINK_SYNC=0 leaves the sink unsynced, and the three combinations
++  // are the A/B the next round measures. The lead itself is kept for the per
++  // second line: a stamp several seconds ahead of the clock is the fault, and
++  // the panel's stutter is what it looks like from the sofa.
++  int m_restampMode = 0; // 0 media, 2 wall
++  bool m_stampBaseSet = false;
++  int64_t m_stampClockBase = 0; // the clock at the first frame past the pad
++  int64_t m_stampMediaBase = 0; // that frame's own stamp
++  double m_lastLeadMs = 0.0;
++
++  // What the decoder handed downstream last, read by the probe on its output
++  // pad. Nothing is held: asking the sink to keep its last sample pins one of
++  // the decoder's capture buffers out of the pool it writes the next picture
++  // into, and that was measured as the decoder stopping (fifty-eight pictures
++  // a second with the sample free, zero with it kept). The counter is bumped
++  // last, with release, and the player's thread takes it with acquire before
++  // reading the rest, so a single writer and a single reader agree on what a
++  // counted frame carried. The pad and the probe id are kept so the probe goes
++  // before the element it sits on.
++  std::atomic<uint64_t> m_shownSeq{0};
++  int64_t m_shownPts = 0; // nanoseconds on this pipeline's own clock
++  int64_t m_shownDts = 0;
++  int m_shownWidth = 0;
++  int m_shownHeight = 0;
++  char m_shownFormat[32] = {0};
++  bool m_shownStamped = false; // false when the frame carried no stamp at all
++  uint64_t m_lastSeenSeq = 0;
++  void* m_framePad = nullptr; // GstPad*, the decoder's output pad
++  unsigned long m_frameProbe = 0;
++
++  // the stamp the first packet behind this pipeline carried: the sink paces
++  // itself on the pipeline's clock, so the frames' running time has to start
++  // where the pipeline started rather than where the stream is. Unset until
++  // the first packet of a pipeline arrives.
++  bool m_ptsBaseSet = false;
++  int64_t m_ptsBase = 0;
++
++  // The GStreamer elements. Their headers live in the implementation file, so
++  // they are kept here as plain pointers and cast where they are used.
++  // the pipeline owns the four elements and changes their state in the right
++  // order; setting them one by one let the appsrc run while the parser was
++  // still in NULL, which is what the h264parse crash was
++  void* m_pipeline = nullptr; // GstPipeline*
++  void* m_appsrc = nullptr;  // GstAppSrc*
++  void* m_parse = nullptr;   // GstElement*, the h264 parse
++  void* m_decoder = nullptr; // GstElement*, the v4l2 h264 decoder
++  void* m_appsink = nullptr; // GstAppSink*
++  std::shared_ptr<IVideoBufferPool> m_videoBufferPool;
++};

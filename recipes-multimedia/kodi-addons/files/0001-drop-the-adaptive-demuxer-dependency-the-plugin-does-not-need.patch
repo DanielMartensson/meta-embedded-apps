@@ -1,0 +1,10 @@
+--- a/plugin.video.youtube/addon.xml
++++ b/plugin.video.youtube/addon.xml
+@@ -3,7 +3,6 @@
+     <requires>
+         <import addon="xbmc.python" version="3.0.0"/>
+         <import addon="script.module.requests" version="2.27.1"/>
+-        <import addon="inputstream.adaptive" version="19.0.0"/>
+         <import addon="script.module.inputstreamhelper" version="0.2.2" optional="true"/>
+         <import addon="script.module.pysocks" optional="true"/>
+     </requires>

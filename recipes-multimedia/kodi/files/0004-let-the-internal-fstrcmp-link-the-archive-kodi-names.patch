@@ -1,0 +1,22 @@
+diff -urN a/cmake/modules/FindFstrcmp.cmake b/cmake/modules/FindFstrcmp.cmake
+--- a/cmake/modules/FindFstrcmp.cmake	2026-11-23 13:06:10.186110099 +0100
++++ b/cmake/modules/FindFstrcmp.cmake	2026-11-23 13:06:10.226340606 +0100
+@@ -23,7 +23,17 @@
+     # the target and then cannot run the programs it cross-compiled.
+     set(CONFIGURE_COMMAND ${AUTORECONF} -vif
+                   COMMAND ./configure --host=${ARCH} --prefix ${DEPENDS_PATH})
+-    set(BUILD_COMMAND make lib/libfstrcmp.la)
++    # Kodi names the old-style archive that FSTRCMP-VERSION beside this module
++    # declares as the byproduct, but fstrcmp's own Makefile links through the
++    # bare libtool it finds on the build path, and the one a cross build has
++    # staged there was generated with shared-only defaults: fstrcmp's configure
++    # has no static/shared switch to answer, it only checks that the tool exists.
++    # -static is a link-mode option, so it cannot be prefixed onto the tool (the
++    # dispatcher rejects an option it has not seen a mode for), but the Makefile's
++    # LIBS is empty and lands after the compiler on the libtool line, where link
++    # mode does read it - and it makes libtool write the libfstrcmp.a that the
++    # same Makefile's clean rule already expects.
++    set(BUILD_COMMAND make lib/libfstrcmp.la LIBS=-static)
+     set(BUILD_IN_SOURCE 1)
+     set(INSTALL_COMMAND make install-libdir install-include)
+ 
