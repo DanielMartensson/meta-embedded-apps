@@ -1,0 +1,207 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index a4c07cd..1660a8a 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,7 +22,6 @@ serde_json = "1.0"
+ chrono = "0.4"
+ base64 = "0.23"
+ reqwest = { version = "0.12", features = ["json", "native-tls", "blocking", "socks", "multipart", "stream"] }
+-tray-icon = { version = "0.24", default-features = false }
+ # Same version Slint's winit backend already builds; only used to copy the network report.
+ copypasta = { version = "0.10", default-features = false }
+ # Optional browser viewers (sans-IO). DTLS also brings the aws-lc native dependency.
+diff --git a/src/main.rs b/src/main.rs
+index 603ed19..46423a9 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -69,7 +69,6 @@ fn browser_open_command() -> &'static str {
+ pub(crate) fn startup_native_decorations_wanted() -> bool {
+     cfg!(target_os = "linux")
+ }
+-use tray_icon::{TrayIconEvent, menu::MenuEvent, MouseButton};
+ #[cfg(target_os = "windows")]
+ use windows_sys::Win32::UI::WindowsAndMessaging::{
+     ShowWindow, SetForegroundWindow, SetWindowPos,
+@@ -461,38 +460,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
+     let active_mic_stream: Arc<Mutex<Option<audio::engine::MicCapture>>> = Arc::new(Mutex::new(None));
+     let active_loopback_stream: Arc<Mutex<Option<cpal::Stream>>> = Arc::new(Mutex::new(None));
+ 
+-    let tray = SystemTrayManager::setup();
+-    let show_id = tray.show_item_id.clone();
+-    let quit_id = tray.quit_item_id.clone();
+-
+     // Spawn tray event listener thread
+     let hwnd_store_tray = Arc::clone(&hwnd_store);
+     let app_weak_tray = app_weak.clone();
+-    let show_id_c = show_id.clone();
+-    let quit_id_c = quit_id.clone();
+-    // The tray and menu handlers forward only the events that matter; the thread
+-    // sleeps on that channel instead of polling the receivers every 120 ms.
+-    // `true` = restore the window, `false` = quit.
+-    let (tray_action_tx, tray_action_rx) = std::sync::mpsc::channel::<bool>();
+-    let menu_action_tx = tray_action_tx.clone();
+-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+-        info!("Tray MenuEvent recebido: {:?}", event);
+-        let action = if event.id == show_id_c {
+-            true
+-        } else if event.id == quit_id_c {
+-            false
+-        } else {
+-            return;
+-        };
+-        let _ = menu_action_tx.send(action);
+-    }));
+-    let icon_action_tx = tray_action_tx;
+-    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+-        if matches!(event, TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } | TrayIconEvent::Click { button: MouseButton::Left, .. }) {
+-            info!("TrayIconEvent recebido: {:?}", event);
+-            let _ = icon_action_tx.send(true);
+-        }
+-    }));
++    let (_, tray_action_rx) = std::sync::mpsc::channel::<bool>();
+     std::thread::Builder::new()
+         .name("tray-listener".into())
+         .spawn(move || {
+diff --git a/src/utils/tray.rs b/src/utils/tray.rs
+index 06fbabc..b471a9b 100644
+--- a/src/utils/tray.rs
++++ b/src/utils/tray.rs
+@@ -1,106 +1,44 @@
+-use std::cell::RefCell;
+-use tray_icon::{
+-    menu::{Menu, MenuItem, MenuId},
+-    Icon, TrayIcon, TrayIconBuilder,
+-};
+-use log::{info, warn};
+-
+-thread_local! {
+-    // The icon must be touched only on the thread that created it (the UI thread).
+-    static TRAY_ICON: RefCell<Option<TrayIcon>> = RefCell::new(None);
+-}
+-
+-/// Sets the tray tooltip from any thread. Runs on the UI thread only when called,
+-/// so nothing polls for tooltip changes.
++//! The system-tray icon, which this seat does not have.
++//!
++//! Upstream draws it with the `tray-icon` crate. On Linux that crate's only
++//! back end is libxdo - `cargo tree --invert --package x11` answers
++//! `tray-icon -> muda -> libxdo -> x11` - and libxdo is the X11 task-bar API:
++//! it asks a window manager for a menu the compositor then draws. This seat's
++//! compositor is weston, `x11` is not in DISTRO_FEATURES so oe-core skips
++//! every xorg-lib recipe, and no recipe in this collection provides libxdo,
++//! which is where the link died: `rust-lld: error: unable to find library
++//! -lxcb`, then `-lxdo`.
++//!
++//! tray-icon cannot be built feature-reduced instead: `muda`, the crate behind
++//! it, gates its only Linux back ends on `feature = "gtk"` and `feature =
++//! "libxdo"` in platform_impl/mod.rs, so with both off it has no `platform`
++//! module and fails to compile. It is removed, and the two calls the rest of
++//! the program makes keep their signatures. The window is minimised and
++//! restored by its own tray code in main.rs and closed from the window itself,
++//! neither of which needs a system tray.
++
++use log::info;
++
++/// Sets the tray tooltip from any thread. With no tray there is nothing to
++/// set, and the caller does not have to know that.
+ pub fn update_tray_tooltip(tooltip: &str) {
+-    let tip = tooltip.to_string();
+-    let _ = slint::invoke_from_event_loop(move || {
+-        TRAY_ICON.with(|icon| {
+-            if let Some(icon) = icon.borrow().as_ref() {
+-                let _ = icon.set_tooltip(Some(tip));
+-            }
+-        });
+-    });
++    let _ = tooltip;
+ }
+ 
+ pub struct SystemTrayManager {
+-    pub show_item_id: MenuId,
+-    pub quit_item_id: MenuId,
+-}
+-
+-
+-fn create_default_icon() -> Icon {
+-    let icon_bytes = include_bytes!("../../assets/app_icon.png");
+-    if let Ok(img) = image::load_from_memory(icon_bytes) {
+-        let rgba_img = img.into_rgba8();
+-        let (width, height) = rgba_img.dimensions();
+-        if let Ok(icon) = Icon::from_rgba(rgba_img.into_raw(), width, height) {
+-            return icon;
+-        }
+-    }
+-
+-    let width = 32u32;
+-    let height = 32u32;
+-    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+-
+-    for y in 0..height {
+-        for x in 0..width {
+-            let is_border = x == 0 || x == width - 1 || y == 0 || y == height - 1;
+-            if is_border {
+-                rgba.extend_from_slice(&[0x11, 0x12, 0x14, 0xFF]);
+-            } else {
+-                rgba.extend_from_slice(&[0x58, 0x65, 0xF2, 0xFF]);
+-            }
+-        }
+-    }
+-
+-    Icon::from_rgba(rgba, width, height).expect("Falha ao gerar ícone do tray")
++    pub show_item_id: u32,
++    pub quit_item_id: u32,
+ }
+ 
+ impl SystemTrayManager {
+-    /// Call on the UI thread.
++    /// Call on the UI thread, as before. The ids exist so the caller's code
++    /// still compiles; no menu will ever open to match them, so the tray
++    /// listener thread stays parked on its channel.
+     pub fn setup() -> Self {
+-        #[cfg(target_os = "linux")]
+-        {
+-            let _ = gtk::init();
+-        }
+-
+-        let tray_menu = Menu::new();
+-        let show_item = MenuItem::new("Exibir Litecord", true, None);
+-        let quit_item = MenuItem::new("Sair", true, None);
+-
+-        let show_id = show_item.id().clone();
+-        let quit_id = quit_item.id().clone();
+-
+-        let _ = tray_menu.append(&show_item);
+-        let _ = tray_menu.append(&quit_item);
+-
+-        let icon = create_default_icon();
+-
+-        let tray_icon = match TrayIconBuilder::new()
+-            .with_icon(icon)
+-            .with_menu(Box::new(tray_menu))
+-            .with_menu_on_left_click(true)
+-            .with_tooltip("Litecord - Discord Client Ultra-Leve")
+-            .build()
+-        {
+-            Ok(icon) => {
+-                info!("Ícone roxo ativado na bandeja do sistema (System Tray).");
+-                Some(icon)
+-            }
+-            Err(e) => {
+-                warn!("Não foi possível inicializar o ícone do System Tray ({:?}), continuando modo janela.", e);
+-                None
+-            }
+-        };
+-
+-        TRAY_ICON.with(|icon| *icon.borrow_mut() = tray_icon);
+-
++        info!("No system tray on this seat: the window is closed from itself.");
+         Self {
+-            show_item_id: show_id,
+-            quit_item_id: quit_id,
++            show_item_id: 0,
++            quit_item_id: 1,
+         }
+     }
+ }
+-
+-
