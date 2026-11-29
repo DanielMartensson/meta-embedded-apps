@@ -821,9 +821,18 @@ worth fixing before any channel list.
   `service.xbmc.versioncheck`, which ships inside the kodi deb - no Python
   add-on runs here. `DEPENDS` carried no `python3` while Kodi's own
   `cmake/modules/FindPython.cmake` ends in `find_package(Python3 ... COMPONENTS
-  Development)`, so cmake found nothing and built the player without one. The
-  round that adds it is building; until a run on the seat plays a
-  `plugin://` address, no claim about YouTube sits anywhere but here.
+  Development)`, so cmake found nothing and built the player without one.
+  `python3` was then added to both `DEPENDS` and `RDEPENDS:${PN}` and the round
+  that carries it, `r0.27`, was built, installed and measured the same way on
+  the seat: `readelf -d` of `/usr/lib/kodi/kodi.bin` still names no
+  `libpython3.12`, and the two refusals come back unchanged. What is open is
+  therefore not the addon and not the network - the seat reaches
+  `www.youtube.com` and gets a 200 - but which switch Kodi's own `Python`
+  lookup, the module named in `CMakeLists.txt:246` and resolved by
+  `cmake/modules/FindPython.cmake`'s `find_package(Python3 COMPONENTS
+  Development)`, needs from this sysroot. The next probe is `bitbake -e kodi`
+  for the dependency and the configure log's `Python3` lines, not another
+  play on the seat.
   A deb-dropped add-on is also not enabled by Kodi - the flag lives in its
   database, `"it can't be read from addon.xml"` in `AddonsOperations.cpp` -
   so the seat's leg enables it through `Addons.SetAddonEnabled` first.
