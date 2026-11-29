@@ -1,5 +1,5 @@
-# Big Buck Bunny 1080p on this seat: the film VLC plays as the proof that the
-# gstreamer decode route carries a real h264 picture to the panel. It is a
+# Big Buck Bunny 1080p on this seat: the film this board plays as the proof that
+# a real h264 picture reaches the panel at the film's own rate. It is a
 # payload like the games of the games layer, not a program: this recipe compiles
 # nothing, it pins the fetch and installs one file.
 #
@@ -9,8 +9,7 @@
 # itself, big_buck_bunny_1080p_h264.mov, 725,106,140 bytes stored uncompressed
 # in the carrier, the member carrying its 2008-05-27 date. The zip's sha256 is
 # the SRC_URI pin below; the member's own sha256 is measured and written in
-# README.md beside this file, because that is the bytes VLC actually reads on
-# the seat. This layer keeps no PROOF.md files: the applications' measurements
+# README.md beside this file, because that is the bytes the seat actually reads. This layer keeps no PROOF.md files: the applications' measurements
 # live in the README next to the recipe that owns them, and the film follows
 # that rule, while the games layer keeps its big numbers in PROOF.md.
 #
@@ -63,11 +62,11 @@ PKGR = "r0.01"
 # S is therefore WORKDIR itself and the member sits right in it.
 S = "${WORKDIR}"
 
-# /usr/share/media is the home of this layer's media payload, beside
-# /usr/share/vlc: like the games layer's payloads, the seat moves the tree to
-# its writable /gamedata mount after install, where a 725 MB file cannot sit
-# on the rootfs anyway - and the chown line is the same reason the game
-# payloads have: weston, not root, reads the payload.
+# /usr/share/media is the home of this layer's media payload: like the games
+# layer's payloads, the seat moves the tree to its writable /gamedata mount
+# after install, where a 725 MB file cannot sit on the rootfs anyway - and
+# the chown line is the same reason the game payloads have: weston, not root,
+# reads the payload.
 do_install() {
     install -d ${D}/usr/share/media/bigbuckbunny
     install -m 0644 ${S}/big_buck_bunny_1080p_h264.mov \

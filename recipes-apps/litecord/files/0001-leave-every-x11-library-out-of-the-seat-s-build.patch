@@ -1,0 +1,19 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index ab48174..a4c07cd 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -22,12 +22,12 @@ serde_json = "1.0"
+ chrono = "0.4"
+ base64 = "0.23"
+ reqwest = { version = "0.12", features = ["json", "native-tls", "blocking", "socks", "multipart", "stream"] }
+-tray-icon = "0.24"
++tray-icon = { version = "0.24", default-features = false }
+ # Same version Slint's winit backend already builds; only used to copy the network report.
+ copypasta = { version = "0.10", default-features = false }
+ # Optional browser viewers (sans-IO). DTLS also brings the aws-lc native dependency.
+ str0m = { version = "0.24", default-features = false, features = ["rust-crypto"] }
+-winit = "0.30"
++winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+ log = "0.4"
+ env_logger = "0.11"
+ futures-util = "0.3"
