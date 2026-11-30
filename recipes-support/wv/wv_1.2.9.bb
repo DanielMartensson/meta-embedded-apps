@@ -20,3 +20,10 @@ inherit autotools
 # aclocal's reach for autoreconf to get past PKG_CHECK_MODULES at all.
 DEPENDS = "libgsf libpng libjpeg-turbo zlib libxml2"
 DEPENDS += "gettext-native pkgconfig-native"
+
+# wv's GNUmakefile.am asks automake for AUTHORS and ChangeLog, which the
+# published tarball does not carry. autoreconf runs inside do_configure, so the
+# two placeholders are made just before it.
+do_configure:prepend() {
+    touch ${S}/AUTHORS ${S}/ChangeLog
+}
