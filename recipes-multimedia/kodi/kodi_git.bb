@@ -165,7 +165,7 @@ inherit cmake
 # PKGR pinned, as the rest of this layer pins: the deb's version must sort above
 # what a board already carries, or dpkg -i on the seat refuses rather than
 # replacing. Bumped per release line of this recipe, not per rebuild.
-PKGR = "r0.29"
+PKGR = "r0.30"
 
 # Everything Kodi links that this collection has a recipe for, named
 # individually (waylandpp-native is named because Kodi's Wayland client is
