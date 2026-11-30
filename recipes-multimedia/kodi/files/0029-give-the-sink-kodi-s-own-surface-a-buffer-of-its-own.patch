@@ -22,7 +22,7 @@
 +        // big" and paints nothing; the surface outlives the film, so it is asked
 +        // for once. Kodi's main surface is not primed this way: the compositor
 +        // already has its buffers, which is what KODI_GST_EMBED=main measures.
-+        if (!m_embedMain && !m_embedPrimed)
++        if (m_embedded && !m_embedMain && !m_embedPrimed)
 +        {
 +          auto& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
 +          const int surfaceWidth = gfx.GetWidth();
