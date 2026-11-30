@@ -1,0 +1,34 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -1164,11 +1164,19 @@
+   if (!display)
+     return false;
+ 
+-  const gchar* embedOff = std::getenv("KODI_GST_EMBED");
+-  if (embedOff && embedOff[0] == '0')
++  // The shape the panel answers with on this seat is the sink's own fullscreen
++  // window - the presentation the board's own `h264parse ! v4l2slh264dec !
++  // waylandsink fullscreen=true` line uses, and the one every number in PROOF.md
++  // was taken through - so it is what a bare start gets. The name of Kodi's own
++  // surface has to be spoken to ask for the other arrangement: both embedded
++  // shapes measure a black panel here (see the KODI_GST_EMBED row of PROOF.md:
++  // the video surface is never primed with a buffer of its own), so neither can
++  // be the default while a person who has never read those notes starts Kodi.
++  const gchar* embedAsk = std::getenv("KODI_GST_EMBED");
++  if (!embedAsk || embedAsk[0] == '0')
+   {
+     CLog::Log(LOGDEBUG,
+-              "CDVDVideoCodecGStreamer: KODI_GST_EMBED=0, the sink keeps a fullscreen window of its own");
++              "CDVDVideoCodecGStreamer: nobody asked for Kodi's own surface, the sink keeps a fullscreen window of its own");
+     return false;
+   }
+   // which of Kodi's two surfaces is the parent. The video sub-surface (the
+@@ -1178,7 +1186,7 @@
+   // way always uses, and the one the seat's own gst library is known to take:
+   // a sub-surface of a sub-surface is not the same promise as a sub-surface of
+   // a window, so the two are measured against each other rather than assumed.
+-  m_embedMain = (embedOff && std::strncmp(embedOff, "main", 4) == 0);
++  m_embedMain = (std::strncmp(embedAsk, "main", 4) == 0);
+ 
+   if (!m_window)
+   {
