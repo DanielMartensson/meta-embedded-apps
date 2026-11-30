@@ -1,0 +1,75 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -16,6 +16,7 @@
+ #include "utils/BitstreamConverter.h"
+ #include "utils/log.h"
+ #include "windowing/wayland/WinSystemWayland.h"
++#include "windowing/GraphicContext.h"
+ 
+ #include <gst/gst.h>
+ #include <gst/base/gstbasesink.h>
+@@ -1539,6 +1540,52 @@
+                                                static_cast<gint>(fit.Width()), static_cast<gint>(fit.Height()));
+         gst_video_overlay_expose(GST_VIDEO_OVERLAY(m_displaySink));
+         windowSystem->ShowVideoWindow(width, height);
++
++        // the promise the sink's window inside that surface needs before any of
++        // it can be seen: a surface the compositor has never been handed a buffer
++        // for is not in the picture at all, so the window hung in it - and the
++        // frame it paints - are invisible with it. That is the whole of why the
++        // embedded shape measured a black panel. One buffer of the window's own
++        // size, every pixel of it transparent, says "this surface is here, this
++        // big" and paints nothing; the surface outlives the film, so it is asked
++        // for once. Kodi's main surface is not primed this way: the compositor
++        // already has its buffers, which is what KODI_GST_EMBED=main measures.
++        if (!m_embedMain && !m_embedPrimed)
++        {
++          auto& gfx = CServiceBroker::GetWinSystem()->GetGfxContext();
++          const int surfaceWidth = gfx.GetWidth();
++          const int surfaceHeight = gfx.GetHeight();
++          static std::vector<uint8_t> blankFrame;
++          if (surfaceWidth > 0 && surfaceHeight > 0)
++          {
++            if (blankFrame.size() != static_cast<size_t>(surfaceWidth) * surfaceHeight * 4)
++              blankFrame.assign(static_cast<size_t>(surfaceWidth) * surfaceHeight * 4, 0);
++            if (windowSystem->ShowVideoPacked(blankFrame.data(), surfaceWidth * 4, surfaceWidth, surfaceHeight))
++            {
++              m_embedPrimed = true;
++              CLog::Log(LOGDEBUG,
++                        "CDVDVideoCodecGStreamer: the surface under Kodi's pixels is given one transparent buffer of "
++                        "{}x{}, and the sink's window hangs in it",
++                        surfaceWidth,
++                        surfaceHeight);
++            }
++            else
++            {
++              CLog::Log(LOGWARNING,
++                        "CDVDVideoCodecGStreamer: the video surface would not take a buffer of {}x{}, the sink's window "
++                        "has nothing to hang in",
++                        surfaceWidth,
++                        surfaceHeight);
++            }
++          }
++          else
++          {
++            CLog::Log(LOGWARNING,
++                      "CDVDVideoCodecGStreamer: Kodi's surface measures {}x{}, nothing to prime the video surface with",
++                      surfaceWidth,
++                      surfaceHeight);
++          }
++        }
+         CLog::Log(LOGDEBUG,
+                   "CDVDVideoCodecGStreamer: a {}x{} film is drawn at {},{} {}x{} of Kodi's window, and the hole "
+                   "in Kodi's frame is the same rectangle",
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.h
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.h
+@@ -233,6 +233,9 @@
+   // set the sink's render rectangle and to cut Kodi's hole at the same
+   // rectangle - see GetPicture, which is where the size first becomes known.
+   bool m_embedded = false;
++  // one transparent buffer handed to Kodi's video surface so the sink's window
++  // has a surface to hang in; see the priming in Decode
++  bool m_embedPrimed = false;
+ 
+   // Which of Kodi's two surfaces the sink was given: the video sub-surface
+   // (the default, the one that can sit below Kodi's pixels so the OSD stays
