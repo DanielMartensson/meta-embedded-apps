@@ -26,3 +26,6 @@ DEPENDS += "gettext-native gtk-doc-native pkgconfig-native"
 # the doc generation itself is not wanted on this board: only gtkdocize's
 # macros are, so the tool is excluded and its macros come with gtk-doc-native.
 EXTRA_AUTORECONF = "--exclude=gtkdocize"
+
+# libgsf installs a desktop thumbnailer helper, which no package asked for.
+FILES:${PN} += "${datadir}/thumbnailers/"

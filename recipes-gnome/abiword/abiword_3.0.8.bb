@@ -19,6 +19,9 @@ inherit autotools pkgconfig
 
 DEPENDS = "gtk+3 glib-2.0 libxml2 libxslt fribidi libjpeg-turbo libpng zlib boost libgsf wv"
 DEPENDS += "pango cairo librsvg gettext-native intltool-native"
+# aclocal has to see pkg.m4 or every PKG_CHECK_MODULES in configure.ac expands
+# to "possibly undefined macro: AC_MSG_ERROR".
+DEPENDS += "pkgconfig-native"
 
 # The spell checker wants enchant, which OpenEmbedded no longer carries. Every
 # other optional plug-in wants a library of its own (ical, redland/rasqal,
@@ -27,6 +30,22 @@ DEPENDS += "pango cairo librsvg gettext-native intltool-native"
 # printing are all kept.
 EXTRA_OECONF = "--disable-spell --disable-plugins --disable-statusbar \
                 --disable-introspection"
+# AbiWord's own m4 files are in the source root (m4_ax_boost_base.m4,
+# libgcrypt.m4) together with the plugin-list.m4 autogen-common.sh writes, and
+# aclocal has to be told to look there; without them the macros next to them
+# are undefined and autoconf blames the AC_MSG_ERROR.
+EXTRA_AUTORECONF = "-I ."
+
+# autoconf 2.72 also refuses AbiWord's unbracketed macro arguments:
+# configure.ac:70 AC_MSG_ERROR(bad value $enableval for --enable-embedded) is
+# plain text, and autoconf reads the bare word as a macro call. Every message
+# that is not already bracketed gets brackets before autoreconf runs.
+do_configure:prepend() {
+    cd ${S}
+    sed -i -e "s|AC_MSG_ERROR(\([A-Za-z$][^)]*\))|AC_MSG_ERROR([\1])|g" \
+           -e "s|AC_MSG_WARN(\([A-Za-z$][^)]*\))|AC_MSG_WARN([\1])|g" configure.ac
+    sh autogen-common.sh
+}
 
 RDEPENDS:${PN} = "gtk+3 libgsf wv"
 
