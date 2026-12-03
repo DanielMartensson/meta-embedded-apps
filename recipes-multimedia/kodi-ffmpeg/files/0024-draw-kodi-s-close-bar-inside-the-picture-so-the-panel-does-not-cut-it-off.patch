@@ -1,14 +1,16 @@
 --- a/xbmc/windowing/wayland/WindowDecorator.cpp
 +++ b/xbmc/windowing/wayland/WindowDecorator.cpp
-@@ -83,28 +83,31 @@
+@@ -83,13 +83,18 @@
  
  CRectInt SurfaceGeometry(SurfaceIndex type, CSizeInt mainSurfaceSize)
  {
 -  // Coordinates are relative to main surface
-+  // Coordinates are relative to the main surface, and everything here lies inside it:
-+  // the compositor places a window by its geometry, so decorations outside the main
-+  // surface are cut off at the output's edge - which is why this seat never saw the
-+  // close button. The top bar overlays the picture's top rows instead.
++  // Coordinates are relative to the main surface. The top bar is drawn inside the
++  // picture's top edge: the compositor places a window by its geometry, and a bar
++  // outside the main surface is cut off at the output's edge - which is why this
++  // seat never saw the close button. The other three borders stay outside like a
++  // frame (windowed mode only; fullscreen cuts them off at the panel edge) and
++  // keep their normal width because the painter draws into all of it.
    switch (type)
    {
      case SURFACE_TOP:
@@ -20,28 +22,7 @@
        };
      case SURFACE_RIGHT:
        return {
--        CPointInt{mainSurfaceSize.Width(), 0},
--        CSizeInt{BORDER_WIDTH, mainSurfaceSize.Height()}
-+        CPointInt{mainSurfaceSize.Width() - 1, 0},
-+        CSizeInt{1, mainSurfaceSize.Height()}
-       };
-     case SURFACE_BOTTOM:
-       return {
--        CPointInt{-BORDER_WIDTH, mainSurfaceSize.Height()},
--        CSizeInt{mainSurfaceSize.Width() + 2 * BORDER_WIDTH, BORDER_WIDTH}
-+        CPointInt{0, mainSurfaceSize.Height() - 1},
-+        CSizeInt{mainSurfaceSize.Width(), 1}
-       };
-     case SURFACE_LEFT:
-       return {
--        CPointInt{-BORDER_WIDTH, 0},
--        CSizeInt{BORDER_WIDTH, mainSurfaceSize.Height()}
-+        CPointInt{0, 0},
-+        CSizeInt{1, mainSurfaceSize.Height()}
-       };
-     default:
-       throw std::logic_error("Invalid surface type");
-@@ -696,30 +699,17 @@
+@@ -696,30 +701,17 @@
  
  CSizeInt CWindowDecorator::CalculateMainSurfaceSize(CSizeInt size, IShellSurface::StateBitset state) const
  {
@@ -55,9 +36,9 @@
 -    // Fullscreen -> no decorations
 -    return size;
 -  }
-+  // The decorations are drawn inside the main surface (SurfaceGeometry), so the
-+  // window keeps the whole size the compositor gave it: the picture pays the bar's
-+  // rows, not a frame around it, and the fullscreen configure is honoured exactly.
++  // The top bar is drawn inside the main surface (SurfaceGeometry), so the window
++  // keeps the whole size the compositor gave it: the picture pays the bar's rows,
++  // not a frame around it, and the fullscreen configure is honoured exactly.
 +  (void)state;
 +  return size;
  }
@@ -79,3 +60,27 @@
  }
  
  void CWindowDecorator::SetState(CSizeInt size, int scale, IShellSurface::StateBitset state)
+@@ -876,17 +868,12 @@
+ 
+ CRectInt CWindowDecorator::GetWindowGeometry() const
+ {
+-  CRectInt geometry{{0, 0}, m_mainSurfaceSize};
+-
+-  if (IsDecorationActive())
+-  {
+-    for (auto const& surface : m_borderSurfaces)
+-    {
+-      geometry.Union(surface.windowRect + surface.geometry.P1());
+-    }
+-  }
+-
+-  return geometry;
++  // The main surface is the window. The top bar lies inside it; the other three
++  // borders sit outside like a frame, and in fullscreen the panel edge cuts them
++  // off. Reporting the union would include that frame and let the compositor place
++  // the window by it - which is how the bar (and its close button) got pushed off
++  // the panel in f0.2.
++  return {{0, 0}, m_mainSurfaceSize};
+ }
+ 
+ void CWindowDecorator::ResetShm()
