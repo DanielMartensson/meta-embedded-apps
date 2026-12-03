@@ -1,0 +1,81 @@
+--- a/xbmc/windowing/wayland/WindowDecorator.cpp
++++ b/xbmc/windowing/wayland/WindowDecorator.cpp
+@@ -83,28 +83,31 @@
+ 
+ CRectInt SurfaceGeometry(SurfaceIndex type, CSizeInt mainSurfaceSize)
+ {
+-  // Coordinates are relative to main surface
++  // Coordinates are relative to the main surface, and everything here lies inside it:
++  // the compositor places a window by its geometry, so decorations outside the main
++  // surface are cut off at the output's edge - which is why this seat never saw the
++  // close button. The top bar overlays the picture's top rows instead.
+   switch (type)
+   {
+     case SURFACE_TOP:
+       return {
+-        CPointInt{-BORDER_WIDTH, -(BORDER_WIDTH + TOP_BAR_HEIGHT)},
+-        CSizeInt{mainSurfaceSize.Width() + 2 * BORDER_WIDTH, TOP_BAR_HEIGHT + BORDER_WIDTH}
++        CPointInt{0, 0},
++        CSizeInt{mainSurfaceSize.Width(), TOP_BAR_HEIGHT + BORDER_WIDTH}
+       };
+     case SURFACE_RIGHT:
+       return {
+-        CPointInt{mainSurfaceSize.Width(), 0},
+-        CSizeInt{BORDER_WIDTH, mainSurfaceSize.Height()}
++        CPointInt{mainSurfaceSize.Width() - 1, 0},
++        CSizeInt{1, mainSurfaceSize.Height()}
+       };
+     case SURFACE_BOTTOM:
+       return {
+-        CPointInt{-BORDER_WIDTH, mainSurfaceSize.Height()},
+-        CSizeInt{mainSurfaceSize.Width() + 2 * BORDER_WIDTH, BORDER_WIDTH}
++        CPointInt{0, mainSurfaceSize.Height() - 1},
++        CSizeInt{mainSurfaceSize.Width(), 1}
+       };
+     case SURFACE_LEFT:
+       return {
+-        CPointInt{-BORDER_WIDTH, 0},
+-        CSizeInt{BORDER_WIDTH, mainSurfaceSize.Height()}
++        CPointInt{0, 0},
++        CSizeInt{1, mainSurfaceSize.Height()}
+       };
+     default:
+       throw std::logic_error("Invalid surface type");
+@@ -696,30 +699,17 @@
+ 
+ CSizeInt CWindowDecorator::CalculateMainSurfaceSize(CSizeInt size, IShellSurface::StateBitset state) const
+ {
+-  if (StateHasWindowDecorations(state))
+-  {
+-    // Subtract decorations
+-    return size - DecorationSize();
+-  }
+-  else
+-  {
+-    // Fullscreen -> no decorations
+-    return size;
+-  }
++  // The decorations are drawn inside the main surface (SurfaceGeometry), so the
++  // window keeps the whole size the compositor gave it: the picture pays the bar's
++  // rows, not a frame around it, and the fullscreen configure is honoured exactly.
++  (void)state;
++  return size;
+ }
+ 
+ CSizeInt CWindowDecorator::CalculateFullSurfaceSize(CSizeInt size, IShellSurface::StateBitset state) const
+ {
+-  if (StateHasWindowDecorations(state))
+-  {
+-    // Add decorations
+-    return size + DecorationSize();
+-  }
+-  else
+-  {
+-    // Fullscreen -> no decorations
+-    return size;
+-  }
++  (void)state;
++  return size;
+ }
+ 
+ void CWindowDecorator::SetState(CSizeInt size, int scale, IShellSurface::StateBitset state)
