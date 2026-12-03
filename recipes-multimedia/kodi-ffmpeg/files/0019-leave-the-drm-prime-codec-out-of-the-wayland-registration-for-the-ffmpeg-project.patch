@@ -1,0 +1,23 @@
+--- a/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
++++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
+@@ -12,7 +12,6 @@
+ #include "cores/RetroPlayer/process/RPProcessInfo.h"
+ #include "cores/RetroPlayer/rendering/VideoRenderers/RPRendererDMA.h"
+ #include "cores/RetroPlayer/rendering/VideoRenderers/RPRendererOpenGLES.h"
+-#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecDRMPRIME.h"
+ #include "cores/VideoPlayer/VideoRenderers/HwDecRender/RendererDRMPRIMEGLES.h"
+ #include "cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.h"
+ #include "cores/VideoPlayer/VideoRenderers/RenderFactory.h"
+@@ -44,7 +43,11 @@
+ 
+   CLinuxRendererGLES::Register();
+ 
+-  CDVDVideoCodecDRMPRIME::Register();
++  // the DRM-prime codec is left out of this build's registration: it drives
++  // ffmpeg through its own path, and this project wants exactly one decoder in
++  // charge - Kodi's own CDVDVideoCodecFFmpeg - so that its own sync machinery
++  // is the thing being measured. The DRM renderer next to it stays: presentation
++  // only, and nothing hands it a frame now that no codec produces one.
+   CRendererDRMPRIMEGLES::Register();
+ 
+   RETRO::CRPProcessInfo::RegisterRendererFactory(new RETRO::CRendererFactoryDMA);

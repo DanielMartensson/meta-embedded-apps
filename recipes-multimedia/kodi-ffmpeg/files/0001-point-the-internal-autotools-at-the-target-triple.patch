@@ -1,0 +1,38 @@
+diff --git a/cmake/modules/FindFstrcmp.cmake b/cmake/modules/FindFstrcmp.cmake
+index fa754c5b8f3..eca05ad8a91 100644
+--- a/cmake/modules/FindFstrcmp.cmake
++++ b/cmake/modules/FindFstrcmp.cmake
+@@ -19,8 +19,10 @@ if(NOT TARGET fstrcmp::fstrcmp)
+ 
+     find_program(AUTORECONF autoreconf REQUIRED)
+ 
++    # Same as FindUdfread: without --host, configure takes the build host as
++    # the target and then cannot run the programs it cross-compiled.
+     set(CONFIGURE_COMMAND ${AUTORECONF} -vif
+-                  COMMAND ./configure --prefix ${DEPENDS_PATH})
++                  COMMAND ./configure --host=${ARCH} --prefix ${DEPENDS_PATH})
+     set(BUILD_COMMAND make lib/libfstrcmp.la)
+     set(BUILD_IN_SOURCE 1)
+     set(INSTALL_COMMAND make install-libdir install-include)
+diff --git a/cmake/modules/FindUdfread.cmake b/cmake/modules/FindUdfread.cmake
+index 5aadd916770..37aa843cd43 100644
+--- a/cmake/modules/FindUdfread.cmake
++++ b/cmake/modules/FindUdfread.cmake
+@@ -44,10 +44,17 @@ if(NOT TARGET udfread::udfread)
+       set(UDFREAD_VERSION ${${MODULE}_VER})
+       set(BUILD_NAME udfread_build)
+ 
++      # Autotools has to be told what it is building for. Without --host,
++      # configure's config.guess names the machine running the build, so a
++      # cross build compiles its test programs for the target and then fails
++      # when it tries to run them: "cannot run C compiled programs". ${ARCH}
++      # is the same triple the DVD modules in this directory hand to their
++      # own configure steps.
+       set(CONFIGURE_COMMAND autoreconf -vif &&
+                             ./configure
+                             --enable-static
+                             --disable-shared
++                            --host=${ARCH}
+                             --prefix=${DEPENDS_PATH})
+       set(BUILD_IN_SOURCE 1)
+ 
