@@ -1,0 +1,20 @@
+--- a/xbmc/windowing/wayland/WindowDecorator.cpp
++++ b/xbmc/windowing/wayland/WindowDecorator.cpp
+@@ -683,8 +683,15 @@
+ 
+ bool CWindowDecorator::StateHasWindowDecorations(IShellSurface::StateBitset state) const
+ {
+-  // No decorations possible if subcompositor not available
+-  return m_subcompositor && !state.test(IShellSurface::STATE_FULLSCREEN);
++  // No decorations possible if subcompositor not available. The fullscreen class
++  // used to refuse them too, and that is the shape a film asks for - which left the
++  // seat with no button to close Kodi: this decorator's close button is the only one
++  // the pointer can press here, because the keyboard does not reach a fullscreen
++  // film on this compositor (weston 13.0.1 gives keys to the window that holds
++  // keyboard focus). Keep the decorations in the fullscreen class as well: the
++  // picture pays one top bar and one border, the close button comes back.
++  (void)state;
++  return static_cast<bool>(m_subcompositor);
+ }
+ 
+ CSizeInt CWindowDecorator::CalculateMainSurfaceSize(CSizeInt size, IShellSurface::StateBitset state) const
