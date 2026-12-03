@@ -1,0 +1,18 @@
+--- a/xbmc/cores/VideoPlayer/VideoPlayerVideo.cpp
++++ b/xbmc/cores/VideoPlayer/VideoPlayerVideo.cpp
+@@ -926,6 +926,15 @@
+   // don't wait when going ff
+   if (m_speed > DVD_PLAYSPEED_NORMAL)
+     maxWaitTime = std::max(timeToDisplay, 0ms);
++  // While a presentation sink of its own owns the panel, Kodi has neither a
++  // render buffer to wait for nor a picture to add: the sink put the frame on
++  // the panel by itself, and the codec's own measurement of where that picture
++  // is keeps the sound in step with it. Waiting here for a buffer that is
++  // never freed is the freeze-then-catch-up of the film, and the sixty-odd
++  // warnings a second it produced is what it looked like in the log.
++  if (CServiceBroker::GetWinSystem()->IsFilmOnPanel())
++    return OUTPUT_DROPPED;
++
+   int buffer = m_renderManager.WaitForBuffer(m_bAbortOutput, maxWaitTime);
+   if (buffer < 0)
+   {

@@ -1,0 +1,116 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -263,10 +263,16 @@
+   int m_bandPanelHeight{0};
+   // where inside that buffer the band's 72 rows are painted.
+   int m_bandOffsetY{0};
+-  // Is the band's window mapped right now? Mapped while a film owns the panel,
+-  // unmapped the moment it does not (wl_surface.attach with no buffer), so Kodi's
++  // Is the band's window mapped right now? Mapped from its first commit - which
++  // is deliberately held back until the film's own window is mapped, because
++  // mapping is what decides the layer (measured with r0.42: mapping the band at
++  // the codec's opening left it under the film's window, no band pixels anywhere
++  // in three shots) - and unmapped the moment no film owns the panel, so Kodi's
+   // own picture and the seat's keyboard focus belong to nobody else between films.
+   bool m_bandMapped{false};
++  // How often the band was asked to paint since the film took the panel: the
++  // safety valve for media whose clock never moves.
++  int m_bandTicks{0};
+   // The band's row inside its own buffer has been worked out and written down
+   // once; a panel that changes size says it again.
+   bool m_bandPlacedLogged{false};
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -2244,8 +2244,8 @@
+   // window (see the note in the header).
+   if (m_bandOpen)
+   {
+-    if (!m_bandMapped)
+-      ShowFilmBand();
++    // Already made; the paint path maps it again when the film's clock moves.
++    m_bandTicks = 0;
+     return true;
+   }
+ 
+@@ -2390,12 +2390,19 @@
+     CLog::Log(LOGWARNING, "Wayland: no region for the film's band, the whole panel would be its input");
+   }
+ 
+-  ShowFilmBand();
++  // Nothing is committed here. The film's own window is mapped by the sink when
++  // it commits its first frame, which is after this point - `SetFilmOnPanel: the
++  // film owns the panel` logs 4 ms after `Creating video codec with codec id: 27`
++  // and the sink's first commit is later still - and since a mapping head-inserts
++  // its layer, mapping the band here is what put it under the film (measured, r0.42:
++  // the band's view at (0,0)->(1920,1080) in Layer 6 and not one band pixel in
++  // three shots). Its first commit is held back to PaintFilmBand instead.
++  m_bandTicks = 0;
+   CLog::LogF(LOGINFO,
+-             "Wayland: the film's band is open: a plain window of Kodi's own whose buffer is the whole "
+-             "{}x{} panel, its {} rows painted along the bottom edge of it at y {}, mapped over the film now that "
+-             "the film owns the panel; the seat's keyboard is Kodi's already, seat-wide, so one press of escape "
+-             "reaches Kodi while the film owns the panel",
++             "Wayland: the film's band is made: a plain window of Kodi's own whose buffer is the whole {}x{} panel, "
++             "its {} rows painted along the bottom edge of it at y {}, committing nothing yet so that its first "
++             "mapping lands over the film's window; the seat's keyboard is Kodi's already, seat-wide, so one press "
++             "of escape reaches Kodi while the film owns the panel",
+              m_bandPanelWidth, m_bandPanelHeight, m_bandHeight, m_bandOffsetY);
+   return true;
+ }
+@@ -2510,6 +2517,14 @@
+   }
+   KeepBandOnPanel();
+   m_bandShownClear = false;
++  ++m_bandTicks;
++
++  // The one mapping this band needs, taken when the film's own window is definitely
++  // mapped (its clock has moved) so that this window, mapped last, is the one in
++  // front. 8 ticks - 2 s at YtGst's 250 ms pace - is the valve for media whose
++  // clock never moves; before either of those, nothing at all is committed.
++  if (!m_bandMapped && time <= 0.0 && m_bandTicks < 8)
++    return;
+ 
+   float progress = static_cast<float>(time / total);
+   if (progress < 0.0f)
+@@ -2526,7 +2541,7 @@
+   // Put nothing up unless something a person can see has moved: a pixel of the
+   // bar, or a second of the clock under it.
+   const int shownTime = static_cast<int>(time);
+-  if (filled == m_bandShownBar && shownTime == m_bandShownTime)
++  if (m_bandMapped && filled == m_bandShownBar && shownTime == m_bandShownTime)
+     return;
+   m_bandShownBar = filled;
+   m_bandShownTime = shownTime;
+@@ -2638,7 +2653,21 @@
+   x += BAND_BUTTON;
+   box(x + 20, buttonY, x + 20 + buttonH, buttonY + buttonH, 236, 238, 240);
+ 
++  const bool first = !m_bandMapped;
+   ShowFilmBand();
++  if (first)
++  {
++    // Objective readout of the buffer behind that commit: the pixel the band
++    // painted at x 24 of its 36th row, straight from the shared memory the
++    // compositor was given, so "painted" and "committed" can be told apart.
++    const unsigned char* at =
++        static_cast<const unsigned char*>(m_bandMap) + ((m_bandOffsetY + 36) * m_bandWidth + 24) * 4;
++    CLog::LogF(LOGINFO,
++               "Wayland: the film's band commits its first frame over the film's window, at tick {} with the film's "
++               "clock at {}, and its own buffer says b{} g{} r{} a{} at x 24 y {} - that is {} rows of the strip, "
++               "1920x{} wide",
++               m_bandTicks, time, at[0], at[1], at[2], at[3], m_bandOffsetY + 36, m_bandHeight, m_bandWidth);
++  }
+ }
+ 
+ void CWinSystemWayland::SetFilmOnPanel(bool on)
+@@ -2648,7 +2677,10 @@
+ 
+   m_filmOnPanel = on;
+   if (on)
++  {
++    m_bandTicks = 0;
+     OpenFilmBand();
++  }
+   if (!on)
+   {
+     // the band goes with the film: with no film on the panel there is nothing

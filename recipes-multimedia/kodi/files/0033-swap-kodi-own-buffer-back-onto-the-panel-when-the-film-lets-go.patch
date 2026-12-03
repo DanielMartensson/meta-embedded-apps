@@ -1,0 +1,43 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -152,6 +152,10 @@
+   // the attach and the commit of its surface go with it: see
+   // CWinSystemWaylandEGLContext::PresentFrame, where that is what is skipped.
+   void SetFilmOnPanel(bool on);
++  // asked for when the film lets go of the panel: the sink's last frame is still
++  // what the surface carries, and a commit without a new buffer attached shows
++  // that same frame again, so one swap of Kodi's own buffer is owed to the panel.
++  std::atomic<bool> m_forceSwap{false};
+   bool IsFilmOnPanel() override { return m_filmOnPanel || m_videoWindowShown; }
+ 
+ protected:
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -2155,6 +2155,8 @@
+     return;
+ 
+   m_filmOnPanel = on;
++  if (!on)
++    m_forceSwap = true;
+   CLog::LogF(LOGINFO,
+              "Wayland: the film owns the panel - Kodi draws nothing, and its surface is "
+              "left alone: no swap, no attach, no commit{}",
+--- a/xbmc/windowing/wayland/WinSystemWaylandEGLContext.cpp
++++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContext.cpp
+@@ -138,9 +138,15 @@
+   }
+   m_layDownLogged = false;
+ 
++  // The film's sink leaves its last frame attached to the surface it painted. A
++  // commit of that same buffer shows the person that same frame again - which is
++  // the freeze a stopped film looks like - so the first frame after the sink lets
++  // go swaps Kodi's own buffer in, whether or not anything was drawn for it.
++  const bool owedToPanel = m_forceSwap.exchange(false);
++
+   PrepareFramePresentation();
+ 
+-  if (rendered)
++  if (rendered || owedToPanel)
+   {
+     if (!m_eglContext.TrySwapBuffers())
+     {

@@ -1,0 +1,127 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -82,6 +82,9 @@
+ // is left alone; and the largest single move the one decision may make
+ static const int64_t PHASE_DEADBAND_MS{30};
+ static const int64_t PHASE_MAX_JUMP_MS{1000};
++// One move of the sink's schedule per report, and one report per second: measured, the
++// first play of a film starts up 3.3 s out and is covered by two such moves.
++static const int64_t PHASE_STAY_CAP_MS{1700};
+ 
+ // Where the ear stands in the film, told by Kodi's own audio bridge (see
+ // CAudioSinkAE::Play): the film position of the sound at the speakers. The
+@@ -282,6 +285,45 @@
+                               : "the schedule of stamps the sink paces the panel on",
+             static_cast<double>(soundMs) / 1000.0);
+ 
++  // The picture is kept on the sound while the sound's own place is settling. What
++  // moves is the sink's schedule - the same number the sink paces the panel on - so
++  // the pictures already queued shift with it and none is held: this is not r0.55's
++  // chase, where a hold every second cost 0.4x of the film. While the picture stands
++  // ahead, the schedule moves later and the panel waits for the sound; while it stands
++  // behind, the schedule moves earlier and the pictures run to catch up.
++  // Nothing is moved while the sound is paused: the audio side publishes its place with
++  // every piece of sound it hands over, so a publish older than 600 ms is a sound that
++  // stopped speaking, and chasing that would be chasing a stopped clock.
++  if (g_soundAnchorOn && g_sinkAligned.load(std::memory_order_relaxed))
++  {
++    GstElement* sched = g_alignSink.load(std::memory_order_relaxed);
++    const int64_t soundWallNs = g_audioFilmWallNs.load(std::memory_order_relaxed);
++    const int64_t steadyNow =
++        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
++            .count();
++    if (sched != nullptr && soundWallNs != 0 && steadyNow - soundWallNs < 600000000)
++    {
++      int64_t stepMs = gapMs;
++      if (stepMs > PHASE_STAY_CAP_MS)
++        stepMs = PHASE_STAY_CAP_MS;
++      if (stepMs < -PHASE_STAY_CAP_MS)
++        stepMs = -PHASE_STAY_CAP_MS;
++      if (stepMs > PHASE_DEADBAND_MS || stepMs < -PHASE_DEADBAND_MS)
++      {
++        const int64_t moved = static_cast<int64_t>(gst_element_get_base_time(sched)) + stepMs * 1000000;
++        gst_element_set_base_time(sched, static_cast<GstClockTime>(moved));
++        g_screenBaseClockNs.store(moved, std::memory_order_relaxed);
++        CLog::Log(LOGDEBUG,
++                  "CDVDVideoCodecGStreamer: the panel's schedule is moved {:+} ms to stand with the sound: the panel "
++                  "is at {:.3f} s and the ear at {:.3f} s. The schedule is what the sink paces the panel on, so no "
++                  "picture is held (KODI_GST_SOUND_ANCHOR=0 leaves the film's own schedule alone)",
++                  stepMs,
++                  static_cast<double>(pictureMs) / 1000.0,
++                  static_cast<double>(soundMs) / 1000.0);
++      }
++    }
++  }
++
+   if (!g_soundAnchorOn)
+     return;
+ 
+@@ -324,6 +366,10 @@
+ static std::chrono::steady_clock::time_point g_waitWall{};
+ static bool g_waitingForSound{false};
+ static bool g_feedGateTold{false};
++// The ear's place the first time this film's sound said anything: the gate opens when
++// that place has moved on, which is when the sound has really begun - see AddData
++static int64_t g_gateSoundFirstMs{-1};
++static const int64_t GATE_SOUND_RUN_MS{300};
+ 
+ // The sink-paced picture is anchored to the wall clock (see ReanchorStamp), and
+ // the audio sink measures the sound behind that same wall once a second. The
+@@ -973,6 +1019,7 @@
+   g_waitingForSound = false;
+   g_waitWall = {};
+   g_feedGateTold = false;
++  g_gateSoundFirstMs = -1;
+   // a new film measures its running time from its own first frame again
+   g_stampAnchorClockNs = -1;
+   g_stampAnchorPts = -1;
+@@ -1404,9 +1451,15 @@
+   // 6 s so a silent film still plays.
+   if (g_paceFeedOnSound)
+   {
+-    const void* startProbe = reinterpret_cast<const void*>(&kodi_audio_play_start_ns);
+-    const int64_t soundStartNs = startProbe != nullptr ? kodi_audio_play_start_ns() : 0;
+-    if (soundStartNs <= 0)
++    // `kodi_audio_play_start_ns` says only that the audio sink has been opened, and
++    // it is not reset between films: measured with r0.60 the gate let the first packet
++    // through while the ear still stood at -1 s. The ear's own place moving on is the
++    // signal that the sound has begun.
++    const int64_t soundUpMs = kodi_audio_film_ms();
++    if (g_gateSoundFirstMs < 0 && soundUpMs >= 0)
++      g_gateSoundFirstMs = soundUpMs;
++    const bool soundUp = soundUpMs >= 0 && soundUpMs >= g_gateSoundFirstMs + GATE_SOUND_RUN_MS;
++    if (!soundUp)
+     {
+       const auto now = std::chrono::steady_clock::now();
+       if (!g_waitingForSound)
+@@ -1414,14 +1467,16 @@
+         g_waitingForSound = true;
+         g_waitWall = now;
+       }
+-      if (now - g_waitWall < std::chrono::seconds(6))
++      if (now - g_waitWall < std::chrono::seconds(9))
+       {
+         if (!g_feedGateTold)
+         {
+           g_feedGateTold = true;
+           CLog::Log(LOGDEBUG,
+-                    "CDVDVideoCodecGStreamer: the picture waits for the film's sound: the sink has handed no "
+-                    "sample of this film yet, and Kodi opens its audio seconds after the first frame");
++                    "CDVDVideoCodecGStreamer: the picture waits for the film's sound: the ear has not moved "
++                    "0.3 s yet (it stands at {} s), and the sound reaches this room about 4.3 s after the film is "
++                    "asked for, while the sink hands its first sample about 1 s after",
++                    static_cast<double>(soundUpMs) / 1000.0);
+         }
+         if (packet.iSize > 0)
+         {
+@@ -1443,8 +1498,8 @@
+         return true;
+       }
+       CLog::Log(LOGWARNING,
+-                "CDVDVideoCodecGStreamer: the film handed no sound within 6 s, so the picture stands on the wall "
+-                "clock instead",
++                "CDVDVideoCodecGStreamer: the film handed no sound that moved within 9 s, so the picture stands on the "
++                "wall clock instead",
+                 packet.iSize);
+       g_waitingForSound = false;
+       g_heldPackets.clear();

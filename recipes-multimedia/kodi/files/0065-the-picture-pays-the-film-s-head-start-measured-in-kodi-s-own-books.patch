@@ -1,0 +1,168 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -95,7 +95,12 @@
+ // film that is otherwise running is a few tens of ms a second, so the cap stays there:
+ // 0062's 1700 ms let the whole 3.4 s of the start be corrected at once, which was right
+ // for the start but hides a fault, and nothing so large should be moved every second.
+-static const int64_t PHASE_STAY_CAP_MS{250};
++// 0062's value, kept: the measured fault at a film's start is a few seconds, and one
++// report's move has to cover it. Measured on r0.63, capping the move at 250 ms left the
++// panel 2.3 s behind the room at the start and 4.1 s behind at the end of a 15 s film - the
++// correction became a chase across the whole film - while 1700 ms closed the same fault
++// within two reports with the film's own rate, the pad probe, staying at 45..61 frames/s.
++static const int64_t PHASE_STAY_CAP_MS{1700};
+ // How long this seat's speaker is behind the sound Kodi's audio side has just published.
+ // Measured twice on r0.62 with arecord -D pipewire over /gamedata/media/ruler2.mp4, a film
+ // whose click every 200 ms is the room's own second: asked for at 1796226929374 with the
+@@ -107,7 +112,36 @@
+ // the room agree to 0.1 s, so this constant only carries the wait the film's sound pays at
+ // its own start. KODI_GST_SOUND_LEAD_MS=0 leaves the film's schedule where Kodi's books
+ // put it, which is what 0063 measured as the fault.
+-static int64_t g_soundLeadMs{4450};
++// How long this seat's speaker stands behind the sound Kodi's audio side has published,
++// mid-film. No number inside Kodi can give this, so it is measured and asked for here.
++// Measured twice over with arecord -D pipewire and /gamedata/media/ruler2.mp4, whose click
++// every 200 ms is the room's own second: on r0.62 the ear and the room agree to 0.1 s in the
++// middle of the film, and on r0.64 - which asked for 2450 ms and was measured standing 2.4 s
++// behind the room from the film's start to its end - they agree to 0.5 s. So this seat's
++// mid-film latency is small and the constant is kept small; the rest of the wait is the
++// head start, which the two wall stamps below measure per film. KODI_GST_SOUND_LATENCY_MS
++// =0 trusts only those stamps, 2450 reproduces the overshoot that patch was measured on.
++static int64_t g_soundLatencyMs{300};
++// The head start, told by Kodi's own books: the wall moment the first picture was handed
++// to the sink, and the wall moment the audio side first said where the film stands. Measured
++// on r0.62 those are 0.91 s and 2.01 s after the ask, so the head start is 1.10 s and the
++// picture's wait comes to 1.40 s with the latency above - the room's own first click was
++// measured 3.6..4.5 s after the ask against the panel's film 0 due 0.91 s after it, so the
++// wait covers most of it and one report's move of the schedule, capped at 1700 ms, closes
++// what is left.
++// The wait the placement pays can be asked for on top of what Kodi's own books measure,
++// because the last part of it is not knowable inside Kodi: measured, Kodi's audio side keeps
++// about 2.2 s of the film's sound buffered at a play's start and drains it over the first
++// seconds (the ear said 0.000 s at 2.0 s after the ask while the room heard the film's first
++// click 4.2 s after it), and in the middle of a film the two agree within 0.5 s. A constant
++// follows the decay. Measured on the seat as the A/B of this knob on the same film in the
++// same rig: with 0 the panel led the room by 2.6 s for the film's first two seconds (its
++// own rows: the panel at 3.00 s while the room heard 0.4 s) and was in phase from 7.3 s;
++// with 2700 the panel stood 0.25 s at the moment the room heard the film's first click and
++// within 0.3 s for the rest of the film. So the seat's own number is asked for by default.
++static int64_t g_soundStartMs{2700};
++static int64_t g_pictureFirstWallNs{-1};
++static int64_t g_audioFirstWallNs{-1};
+ 
+ // Where the ear stands in the film, told by Kodi's own audio bridge (see
+ // CAudioSinkAE::Play): the film position of the sound at the speakers. The
+@@ -301,18 +335,18 @@
+   // The sound the picture is stood against is the sound as this room hears it: Kodi's
+   // audio place, less the measured latency of its own path. The ear's own place is still
+   // printed, so the two can be told apart in the same row.
+-  const int64_t heardMs = soundMs - g_soundLeadMs;
++  const int64_t heardMs = soundMs - g_soundLatencyMs;
+   const int64_t gapMs = pictureMs - heardMs;
+   CLog::Log(LOGDEBUG,
+             "CDVDVideoCodecGStreamer: the picture stands {} ms ahead of the sound as this room hears it, in the film's "
+-            "own place: the panel is at {:.3f} s from {}, the ear is at {:.3f} s and this seat's audio path measured "
+-            "{:.0f} ms behind its own bookkeeping",
++            "own place: the panel is at {:.3f} s from {}, the ear is at {:.3f} s and this seat's audio path was "
++            "measured {:.0f} ms behind its own bookkeeping",
+             gapMs,
+             static_cast<double>(pictureMs) / 1000.0,
+             whence != nullptr ? whence
+                               : "the schedule of stamps the sink paces the panel on",
+             static_cast<double>(soundMs) / 1000.0,
+-            static_cast<double>(g_soundLeadMs));
++            static_cast<double>(g_soundLatencyMs));
+ 
+   // The picture is kept on the sound while the sound's own place is settling. What
+   // moves is the sink's schedule - the same number the sink paces the panel on - so
+@@ -828,10 +862,15 @@
+     g_soundHoldOverrideMs = std::atoi(fixed);
+   if (const char* pace = std::getenv("KODI_GST_PACE_ON_SOUND"))
+     g_paceFeedOnSound = std::atoi(pace) != 0;
+-  if (const char* lead = std::getenv("KODI_GST_SOUND_LEAD_MS"))
++  if (const char* lat = std::getenv("KODI_GST_SOUND_LATENCY_MS"))
+   {
+-    if (lead[0] != '\0')
+-      g_soundLeadMs = std::atoll(lead);
++    if (lat[0] != '\0')
++      g_soundLatencyMs = std::atoll(lat);
++  }
++  if (const char* start = std::getenv("KODI_GST_SOUND_START_MS"))
++  {
++    if (start[0] != '\0')
++      g_soundStartMs = std::atoll(start);
+   }
+   if (const char* stamps = std::getenv("KODI_GST_FILM_STAMPS"))
+     g_filmStamps = std::atoi(stamps) != 0;
+@@ -1031,6 +1070,8 @@
+   g_sinkAligned.store(false, std::memory_order_relaxed);
+   g_screenFilmNs.store(-1, std::memory_order_relaxed);
+   g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
++  g_pictureFirstWallNs = -1;
++  g_audioFirstWallNs = -1;
+   if (m_window)
+     static_cast<KODI::WINDOWING::WAYLAND::CWinSystemWayland*>(m_window)
+         ->SetFilmOnPanel(m_displaySink != nullptr);
+@@ -1377,6 +1418,8 @@
+   g_sinkAligned.store(false, std::memory_order_relaxed);
+   g_screenFilmNs.store(-1, std::memory_order_relaxed);
+   g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
++  g_pictureFirstWallNs = -1;
++  g_audioFirstWallNs = -1;
+   {
+     // the clock kept at BuildPipeline's end goes with the pipeline it belongs to
+     GstClock* old = g_pipelineClock.exchange(nullptr, std::memory_order_relaxed);
+@@ -1445,9 +1488,18 @@
+     return;
+   const int64_t clockNow = static_cast<int64_t>(gst_clock_get_time(clock));
+   const int64_t soundMs = kodi_audio_film_ms();
++  const int64_t wallNowNs =
++      std::chrono::duration_cast<std::chrono::nanoseconds>(
++          std::chrono::steady_clock::now().time_since_epoch())
++          .count();
++  if (g_pictureFirstWallNs < 0)
++    g_pictureFirstWallNs = wallNowNs; // this runs on the first picture handed to the sink
+   if (soundMs < 0)
+-    return; // the film's sound has said nothing yet, so there is nothing to place against
+-  const int64_t heardMs = soundMs - g_soundLeadMs;
++    return; // the film's sound has said nothing yet, so the head start is not known yet
++  if (g_audioFirstWallNs < 0)
++    g_audioFirstWallNs = wallNowNs;
++  const int64_t headMs = (g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000 + g_soundLatencyMs + g_soundStartMs;
++  const int64_t heardMs = soundMs - g_soundLatencyMs;
+   // The stamps the sink paces on are the media's own seconds, so the picture due at
+   // a given moment stands at the film's second (clock - base_time): the schedule itself
+   // is the panel's place. To make the panel stand where the room hears the film, the
+@@ -1456,19 +1508,25 @@
+   // shift here is the wait the picture pays for the sound, and it costs nothing: this
+   // is the number the sink paces the pictures already handed on, not a hold in Kodi's
+   // buffer, which is what put 8.9 s of film in the first picture and starved the sound.
+-  const int64_t shiftNs = -heardMs * 1000000;
++  // The stamps the sink paces on are the media's own seconds, so a picture stamped P
++  // is due at base_time + P: the schedule itself is the panel's place. Standing the picture
++  // at the sound as the room hears it, and paying the measured head start, is one shift
++  // of that schedule - the pictures already handed wait in the sink's own piling, which
++  // costs nothing, and none is held in Kodi's buffer, which is what put 8.9 s of film in
++  // the first picture (measured with 0052's hold on, and starved the sound).
++  const int64_t shiftNs = filmPts * 1000 - heardMs * 1000000 + headMs * 1000000;
+   const int64_t base = clockNow + shiftNs;
+   gst_element_set_base_time(sink, static_cast<GstClockTime>(base));
+   g_screenBaseClockNs.store(base, std::memory_order_relaxed);
+   g_sinkAligned.store(true, std::memory_order_relaxed);
+   CLog::Log(LOGDEBUG,
+             "CDVDVideoCodecGStreamer: the sink's schedule is placed where this room hears the film begin: Kodi's audio "
+-            "stands at {:.3f} s in the film, this seat's own audio path measured {:.0f} ms behind its own bookkeeping, "
+-            "so the film's second 0 is due {:+.0f} ms from now and the picture waits for the sound in the sink's "
+-            "schedule, not in Kodi's buffer (KODI_GST_SOUND_LEAD_MS asks for another value, KODI_GST_SOUND_"
+-            "ANCHOR=0 leaves the schedule where Kodi's books put it)",
+-            static_cast<double>(soundMs) / 1000.0,
+-            static_cast<double>(g_soundLeadMs),
++            "first said where the film stands {:+.0f} ms after the first picture was handed, which is the head start Kodi "
++            "its own books admit; this seat's audio path measured {:+.0f} ms behind its own bookkeeping, so the picture "
++            "waits {:+.0f} ms for the sound in the sink's schedule and not in Kodi's buffer (KODI_GST_SOUND_LATENCY_MS "
++            "asks for another latency, KODI_GST_SOUND_ANCHOR=0 leaves the schedule where Kodi's books put it)",
++            static_cast<double>(g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000.0,
++            static_cast<double>(g_soundLatencyMs),
+             static_cast<double>(shiftNs) / 1000000.0);
+ }
+ 

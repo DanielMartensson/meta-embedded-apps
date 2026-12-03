@@ -1,0 +1,201 @@
+--- a/xbmc/windowing/wayland/InputProcessorPointer.h
++++ b/xbmc/windowing/wayland/InputProcessorPointer.h
+@@ -14,6 +14,7 @@
+ #include "windowing/XBMC_events.h"
+ 
+ #include <cstdint>
++#include <vector>
+ 
+ #include <wayland-client-protocol.hpp>
+ 
+@@ -40,6 +41,17 @@
+   CInputProcessorPointer(wayland::surface_t const& surface, IInputHandlerPointer& handler);
+   void SetCoordinateScale(std::int32_t scale) { m_coordinateScale = scale; }
+ 
++  /**
++   * Answer for one more surface of this client.
++   *
++   * The band is a window of its own (CWinSystemWayland::OpenFilmBand), so the
++   * seat's pointer has to be told about it: without this every press on the
++   * strip is dropped at `surface == m_surface` and Kodi's OnEvent never runs.
++   * Added to the one processor on purpose - a second CSeatInputProcessing would
++   * add a second keyboard processor per seat and answer every key twice.
++   */
++  void AddSurface(wayland::surface_t const& surface) { m_moreSurfaces.push_back(surface); }
++
+   void OnPointerEnter(CSeat* seat,
+                       std::uint32_t serial,
+                       const wayland::surface_t& surface,
+@@ -56,12 +68,18 @@
+   CInputProcessorPointer(CInputProcessorPointer const& other) = delete;
+   CInputProcessorPointer& operator=(CInputProcessorPointer const& other) = delete;
+ 
++  // true when this processor answers for the surface: the one it was made for,
++  // or one added with AddSurface (the band).
++  bool IsMine(wayland::surface_t const& surface) const;
++
+   std::uint16_t ConvertMouseCoordinate(double coord) const;
+   void SetMousePosFromSurface(CPointGen<double> position);
+   void SendMouseMotion();
+   void SendMouseButton(unsigned char button, bool pressed);
+ 
+   wayland::surface_t m_surface;
++  // the other windows of Kodi's that the pointer answers for - see AddSurface
++  std::vector<wayland::surface_t> m_moreSurfaces;
+   IInputHandlerPointer& m_handler;
+ 
+   bool m_pointerOnSurface{};
+--- a/xbmc/windowing/wayland/InputProcessorPointer.cpp
++++ b/xbmc/windowing/wayland/InputProcessorPointer.cpp
+@@ -42,13 +42,25 @@
+ {
+ }
+ 
++bool CInputProcessorPointer::IsMine(wayland::surface_t const& surface) const
++{
++  if (surface == m_surface)
++    return true;
++  for (auto const& mine : m_moreSurfaces)
++  {
++    if (mine == surface)
++      return true;
++  }
++  return false;
++}
++
+ void CInputProcessorPointer::OnPointerEnter(CSeat* seat,
+                                             std::uint32_t serial,
+                                             const wayland::surface_t& surface,
+                                             double surfaceX,
+                                             double surfaceY)
+ {
+-  if (surface == m_surface)
++  if (IsMine(surface))
+   {
+     m_pointerOnSurface = true;
+     m_handler.OnPointerEnter(seat->GetGlobalName(), serial);
+--- a/xbmc/windowing/wayland/SeatInputProcessing.h
++++ b/xbmc/windowing/wayland/SeatInputProcessing.h
+@@ -16,6 +16,7 @@
+ #include <cstdint>
+ #include <map>
+ #include <memory>
++#include <vector>
+ 
+ #include <wayland-client-protocol.hpp>
+ 
+@@ -93,6 +94,15 @@
+   void RemoveSeat(CSeat* seat);
+ 
+   /**
++   * Make the pointer answer for one more of this client's surfaces
++   *
++   * The band is a window of its own, so without this a click on it is filtered
++   * out by the pointer processor (`surface == m_surface`). Every seat that is
++   * added later gets it too, see AddSeat.
++   */
++  void AddPointerSurface(wayland::surface_t const& surface);
++
++  /**
+    * Set the scale the coordinates should be interpreted at
+    *
+    * Wayland input events are always in surface coordinates, but Kodi only uses
+@@ -128,6 +138,8 @@
+     {}
+   };
+   std::map<std::uint32_t, SeatState> m_seats;
++  // surfaces besides the main one that the pointer processors answer for
++  std::vector<wayland::surface_t> m_morePointerSurfaces;
+ };
+ 
+ }
+--- a/xbmc/windowing/wayland/SeatInputProcessing.cpp
++++ b/xbmc/windowing/wayland/SeatInputProcessing.cpp
+@@ -26,6 +26,8 @@
+   seatState.keyboardProcessor = std::make_unique<CInputProcessorKeyboard>(*this);
+   seat->AddRawInputHandlerKeyboard(seatState.keyboardProcessor.get());
+   seatState.pointerProcessor = std::make_unique<CInputProcessorPointer>(m_inputSurface, *this);
++  for (auto const& more : m_morePointerSurfaces)
++    seatState.pointerProcessor->AddSurface(more);
+   seat->AddRawInputHandlerPointer(seatState.pointerProcessor.get());
+   seatState.touchProcessor = std::make_unique<CInputProcessorTouch>(m_inputSurface);
+   seat->AddRawInputHandlerTouch(seatState.touchProcessor.get());
+@@ -43,6 +45,13 @@
+   }
+ }
+ 
++void CSeatInputProcessing::AddPointerSurface(wayland::surface_t const& surface)
++{
++  m_morePointerSurfaces.push_back(surface);
++  for (auto& seatPair : m_seats)
++    seatPair.second.pointerProcessor->AddSurface(surface);
++}
++
+ void CSeatInputProcessing::OnPointerEnter(std::uint32_t seatGlobalName, std::uint32_t serial)
+ {
+   m_handler.OnSetCursor(seatGlobalName, serial);
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -288,6 +288,11 @@
+   // whatever m_inputSurface is, and CSeat keeps its handlers in a std::set,
+   // Seat.cpp:86), so Kodi's one processor already receives the presses - a
+   // second would answer every key twice and parse the keymap twice.
++  // The pointer IS surface-filtered (`surface == m_surface` in
++  // InputProcessorPointer::OnPointerEnter), which is why a click on the band was
++  // dropped before OnEvent: the band's surface is added to the one pointer
++  // processor instead (CSeatInputProcessing::AddPointerSurface, called from
++  // OpenFilmBand), never a second processor.
+   // what the band last showed: it is put up when the bar has moved by a pixel
+   // or the clock it prints by a second, and once more when it has to be cleared
+   // again - over a whole film, a handful of commits a minute.
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -2390,6 +2390,20 @@
+     CLog::Log(LOGWARNING, "Wayland: no region for the film's band, the whole panel would be its input");
+   }
+ 
++  // And the seat's pointer has to be told that this window is Kodi's too: its
++  // processor answers for one surface and filters everything else out
++  // (InputProcessorPointer::OnPointerEnter), so without this line every press on
++  // the three squares and the bar dies inside Kodi before OnEvent - which is
++  // exactly what was measured when they were first clicked: no `the band feels
++  // the pointer go down` line at all.
++  if (m_seatInputProcessing)
++  {
++    m_seatInputProcessing->AddPointerSurface(m_bandSurface);
++    CLog::Log(LOGINFO,
++              "Wayland: the film's band tells the seat's pointer that this window is Kodi's as well, so the "
++              "three squares and the bar can be clicked");
++  }
++
+   // Nothing is committed here. The film's own window is mapped by the sink when
+   // it commits its first frame, which is after this point - `SetFilmOnPanel: the
+   // film owns the panel` logs 4 ms after `Creating video codec with codec id: 27`
+@@ -2417,7 +2431,16 @@
+   if (!m_bandOpen || m_bandPanelHeight <= m_bandHeight)
+     return;
+ 
+-  const int offset = m_bandPanelHeight - m_bandHeight;
++  // The desktop-shell panel owns the bottom rows of the output - `Layer 5 (pos
++  // 0x80000000)` above Kodi's `Layer 6`, `View 0 ... panel for output HDMI-A-1
++  // ... 1920x32 at (0, 1048)` in every scene graph this seat printed - and the
++  // yellow banner the user saw is exactly that. Anything of the band under it is
++  // neither seen nor clicked (a press there belongs to the panel), so the strip
++  // is placed with its bottom edge on the panel's top edge: rows 976..1047.
++  const int desktopShellPanel = 32;
++  int offset = m_bandPanelHeight - m_bandHeight - desktopShellPanel;
++  if (offset < 0)
++    offset = 0;
+   if (offset == m_bandOffsetY && m_bandPlacedLogged)
+     return;
+ 
+@@ -2438,7 +2461,8 @@
+     CLog::LogF(LOGINFO,
+                "Wayland: the film's band: the panel is {}x{}, so its {} rows are painted at y {}..{} inside its "
+                "own panel-sized buffer, and the window is asked of the compositor for nothing at all",
+-               m_bandPanelWidth, m_bandPanelHeight, m_bandHeight, m_bandOffsetY, m_bandPanelHeight - 1);
++               m_bandPanelWidth, m_bandPanelHeight, m_bandHeight, m_bandOffsetY,
++               m_bandOffsetY + m_bandHeight - 1);
+   }
+ }
+ 

@@ -1,0 +1,240 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -49,6 +49,8 @@
+ // then stands on its own.
+ int64_t kodi_audio_lag_ms() __attribute__((weak));
+ int64_t kodi_audio_play_start_ns() __attribute__((weak));
++int64_t kodi_audio_delay_ms() __attribute__((weak));
++int64_t kodi_audio_heard_ms() __attribute__((weak));
+ 
+ // Feeding starts the picture, so the feed waits for the film's sound. Measured
+ // with three clocks on the seat: the panel led Kodi's own progress bar by 4.2 s,
+@@ -59,6 +61,19 @@
+ // lost, and the film's schedule begins where the sound does. Six seconds of
+ // waiting is the cap, so a film with no audio track still plays.
+ static bool g_paceFeedOnSound{true};
++// With the sink pacing the panel, a stamp is what decides when a frame is shown,
++// so it carries the film's own place and not the moment the frame arrived. The
++// anchor is the first frame after a (re)start and its position on the pipeline's
++// clock; a running time moving by more than 1.5 s either way is a seek or a
++// rebuild and moves the anchor. Measured: 464 packets were held for the sound
++// and fed at once, and stamped to their arrival that let the picture jump 7.7 s
++// ahead of the sound at the first play. See the pad probe.
++static bool g_filmStamps{true};
++static bool g_sinkPacesOwn{false};
++static int64_t g_stampAnchorClockNs{-1};
++static int64_t g_stampAnchorPts{-1};
++static int64_t g_stampLastPts{-1};
++static const int64_t STAMP_REANCHOR_NS{1500000000};
+ struct HeldPacket
+ {
+   std::vector<uint8_t> bytes;
+@@ -243,11 +258,38 @@
+     // the call above is made for the lead measurement alone
+     if (codec->ShowsOwnFrames())
+     {
+-      GST_BUFFER_PTS(buffer) = static_cast<GstClockTime>(restamped);
++      int64_t stampNs = restamped;
++
++      // The sink paces the panel, so the stamp decides when a frame is shown and
++      // it has to carry the film's place. Stamped to their arrival, the 464
++      // packets held for the sound (measured: "the sound started, 464 packets
++      // held for it are fed now") were all due at once and the picture ran that
++      // far ahead of the sound at the first play; the user's seek to the start
++      // restarted both streams with nothing held and was then "100% sync", which
++      // is this same rule with an empty hold. So: the film's own seconds from the
++      // first frame after a (re)start, measured on the pipeline's clock.
++      if (g_filmStamps && g_sinkPacesOwn && haveClock && ptsIn != GST_CLOCK_TIME_NONE)
++      {
++        const int64_t ptsNs = static_cast<int64_t>(ptsIn);
++        if (g_stampAnchorPts < 0 || ptsNs + STAMP_REANCHOR_NS < g_stampLastPts ||
++            ptsNs > g_stampLastPts + STAMP_REANCHOR_NS)
++        {
++          g_stampAnchorPts = ptsNs;
++          g_stampAnchorClockNs = static_cast<int64_t>(clockNs);
++          CLog::Log(LOGDEBUG,
++                    "CDVDVideoCodecGStreamer: the film's own running time paces the panel from {:.3f} s on the "
++                    "pipeline's clock, every frame held until its place in the film is due",
++                    static_cast<double>(clockNs) / 1000000000.0);
++        }
++        g_stampLastPts = ptsNs;
++        stampNs = g_stampAnchorClockNs + (ptsNs - g_stampAnchorPts);
++      }
++
++      GST_BUFFER_PTS(buffer) = static_cast<GstClockTime>(stampNs);
+       GST_BUFFER_DTS(buffer) = static_cast<GstClockTime>(
+           dtsIn != GST_CLOCK_TIME_NONE
+-              ? restamped + (static_cast<int64_t>(dtsIn) - static_cast<int64_t>(ptsIn))
+-              : restamped);
++              ? stampNs + (static_cast<int64_t>(dtsIn) - static_cast<int64_t>(ptsIn))
++              : stampNs);
+     }
+   }
+ 
+@@ -441,6 +483,8 @@
+     g_soundHoldOverrideMs = std::atoi(fixed);
+   if (const char* pace = std::getenv("KODI_GST_PACE_ON_SOUND"))
+     g_paceFeedOnSound = std::atoi(pace) != 0;
++  if (const char* stamps = std::getenv("KODI_GST_FILM_STAMPS"))
++    g_filmStamps = std::atoi(stamps) != 0;
+   if (const char* target = std::getenv("KODI_GST_TARGET_LEAD"))
+   {
+     const int ms = std::atoi(target);
+@@ -633,6 +677,10 @@
+   g_waitingForSound = false;
+   g_waitWall = {};
+   g_feedGateTold = false;
++  // a new film measures its running time from its own first frame again
++  g_stampAnchorClockNs = -1;
++  g_stampAnchorPts = -1;
++  g_stampLastPts = -1;
+   m_wallBaseSet = false;
+   m_pushPhaseMs = 0;
+   m_shownSeq.store(0);
+@@ -694,6 +742,7 @@
+     {
+       g_object_set(display, "sync", FALSE, NULL);
+       m_sinkUnpaced = true;
++      g_sinkPacesOwn = false;
+       CLog::Log(LOGDEBUG,
+                 "CDVDVideoCodecGStreamer: KODI_GST_SINK_SYNC=0, the feeding side paces the panel instead of the "
+                 "sink, the shape that held packets in clumps");
+@@ -702,6 +751,7 @@
+     {
+       g_object_set(display, "sync", TRUE, NULL);
+       m_sinkUnpaced = false;
++      g_sinkPacesOwn = true;
+       CLog::Log(LOGDEBUG,
+                 "CDVDVideoCodecGStreamer: the sink paces the panel on the pipeline's clock, every picture held "
+                 "until its own stamp is due (59.0-60.6 fps measured over twelve seconds)");
+@@ -1278,6 +1328,14 @@
+         if (lag != 0)
+           m_audioLagMs = lag;
+ 
++        // What the picture has to stand behind is the sound that has been handed
++        // but not heard yet: the sink's own delay, 0.145 s measured on this seat,
++        // not the "runs N ms off the wall" rate difference, 46 ms measured. Where
++        // the sink gives a delay, the picture stands behind that one.
++        const void* delayProbe = reinterpret_cast<const void*>(&kodi_audio_delay_ms);
++        const int64_t heardDelay = delayProbe != nullptr ? kodi_audio_delay_ms() : 0;
++        const int64_t stand = heardDelay > 0 ? heardDelay : lag;
++
+         if (g_soundHoldOverrideMs > -1000000)
+         {
+           // a hand-set offset wins and is applied once; it may be negative
+@@ -1292,13 +1350,13 @@
+                       want);
+           }
+         }
+-        else if (!g_soundLatched && lag > 0 && lag <= 400)
++        else if (!g_soundLatched && stand > 0 && stand <= 400)
+         {
+           const auto sampleNow = std::chrono::steady_clock::now();
+           if (sampleNow - g_soundSampleAt >= std::chrono::milliseconds(900))
+           {
+             g_soundSampleAt = sampleNow;
+-            g_soundSamples[g_soundSampleN++] = lag;
++            g_soundSamples[g_soundSampleN++] = stand;
+             if (g_soundSampleN >= 5)
+             {
+               // the middle of the samples, by hand: sort the few we have
+@@ -1321,9 +1379,9 @@
+                 g_soundLatched = true;
+                 g_object_set(m_displaySink, "ts-offset", static_cast<gint64>(g_soundHoldMs) * GST_MSECOND, NULL);
+                 CLog::Log(LOGDEBUG,
+-                          "CDVDVideoCodecGStreamer: the sound runs {} ms behind the wall in {} samples, spread "
++                          "CDVDVideoCodecGStreamer: the sound stands {} ms behind the picture in {} samples, spread "
+                           "{} ms, so the sink holds the picture back by {} ms for the rest of this film",
+-                          static_cast<int64_t>(lag), g_soundSampleN, spread, g_soundHoldMs);
++                          stand, g_soundSampleN, spread, g_soundHoldMs);
+               }
+               else
+               {
+@@ -1995,6 +2053,30 @@
+             m_holdCount,
+             m_audioLagMs,
+             g_soundHoldMs);
++
++  // The A/V offset as the program's own measurement: the film position the panel
++  // was given against the film position the listener hears. The authored-zero
++  // ground truth for the number is /gamedata/media/ruler.mp4 (a click every 200
++  // ms, a bar sweeping once a second, ticks every 100 ms), with ruler-plus150.mp4
++  // (audio pushed 150 ms late) as the control. After a seek the two counters start
++  // apart, so the line can be read only from a clean start.
++  if (const void* heardProbe = reinterpret_cast<const void*>(&kodi_audio_heard_ms);
++      heardProbe != nullptr)
++  {
++    const int64_t heardMs = kodi_audio_heard_ms();
++    if (heardMs > 0)
++    {
++      const double shownS =
++          static_cast<double>(m_shownPts) / 1000000000.0 +
++          static_cast<double>(m_ptsBase) / static_cast<double>(DVD_TIME_BASE);
++      CLog::Log(LOGDEBUG,
++                "CDVDVideoCodecGStreamer: the picture stands {} ms ahead of the heard sound: the panel has film "
++                "{:.3f} s, the listener has film {:.3f} s",
++                static_cast<int64_t>(shownS * 1000.0 - static_cast<double>(heardMs)),
++                shownS,
++                static_cast<double>(heardMs) / 1000.0);
++    }
++  }
+   m_fpsFrames = 0;
+   m_pullMs = 0.0;
+   m_copyMs = 0.0;
+--- a/xbmc/cores/AudioEngine/Sinks/pipewire/AESinkPipewire.cpp
++++ b/xbmc/cores/AudioEngine/Sinks/pipewire/AESinkPipewire.cpp
+@@ -271,6 +271,12 @@
+ static std::chrono::steady_clock::time_point s_audioWallBase;
+ static std::chrono::steady_clock::time_point s_audioLogAt;
+ static std::atomic<int64_t> s_audioLagMs{0};
++// What the sink itself holds queued, in ms: PipeWire measured 0.145 s on this
++// seat. This is the part of the sound that has been handed but has not reached
++// the listener yet, so it is the number the picture has to stand behind.
++static std::atomic<int64_t> s_audioDelayMs{0};
++// where the listener stands in this film, in ms: handed minus what is queued
++static std::atomic<int64_t> s_audioHeardMs{0};
+ // when AddPackets last ran, so a pause (no calls at all) is not counted as the
+ // sound falling further behind the wall. See the block in AddPackets.
+ static std::chrono::steady_clock::time_point s_audioLastCall;
+@@ -295,6 +301,22 @@
+   return s_audioStartNs.load(std::memory_order_relaxed);
+ }
+ 
++// what the sink holds for what it has already been given, in ms
++int64_t kodi_audio_delay_ms()
++{
++  return s_audioDelayMs.load(std::memory_order_relaxed);
++}
++
++// Where the listener is in the film, in ms from where the film started: the samples
++// handed to the sink minus what the sink still holds. This is the number the video
++// side compares its picture to, so the A/V offset can be measured by the program
++// itself, with no eyes and no ears. Only meaningful from a start the film began at
++// (no seek in between), which is what the seat's own test script does.
++int64_t kodi_audio_heard_ms()
++{
++  return s_audioHeardMs.load(std::memory_order_relaxed);
++}
++
+ bool CAESinkPipewire::Register()
+ {
+   pipewire = PIPEWIRE::CPipewire::Create();
+@@ -596,6 +618,8 @@
+   s_audioLogAt = s_audioWallBase;
+   s_audioLastCall = {};
+   s_audioStartNs.store(0, std::memory_order_relaxed);
++  s_audioDelayMs.store(0, std::memory_order_relaxed);
++  s_audioHeardMs.store(0, std::memory_order_relaxed);
+ }
+ 
+ double CAESinkPipewire::GetCacheTotal()
+@@ -711,6 +735,9 @@
+           s_audioHandedFrames.load(std::memory_order_relaxed)) / rate;
+       const double wall = std::chrono::duration<double, std::ratio<1>>(now - s_audioWallBase).count();
+       const auto delay = PWTimeToAEDelay(m_stream->GetTime(), m_format.m_sampleRate);
++      s_audioDelayMs.store(static_cast<int64_t>(delay.count() * 1000.0), std::memory_order_relaxed);
++      s_audioHeardMs.store(static_cast<int64_t>(handed * 1000.0 - delay.count() * 1000.0),
++                           std::memory_order_relaxed);
+ 
+       // at wall second W the listener hears film second (W - lag): the audio
+       // handed over is behind the wall by the buffering that never reached the

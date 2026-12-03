@@ -1,0 +1,79 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -142,6 +142,11 @@
+ static int64_t g_soundStartMs{2700};
+ static int64_t g_pictureFirstWallNs{-1};
+ static int64_t g_audioFirstWallNs{-1};
++// True once this film has been placed at the sound: the head start is paid at the film's
++// own beginning, and a placement after a seek - which the pipeline rebuild re-arms - pays
++// only the latency, because the sound has long been running and a second wait would put
++// the picture behind the sound on every drag (measured: 2.7 s behind, then 1.27x to close).
++static bool g_filmPlaced{false};
+ 
+ // Where the ear stands in the film, told by Kodi's own audio bridge (see
+ // CAudioSinkAE::Play): the film position of the sound at the speakers. The
+@@ -1072,6 +1077,7 @@
+   g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
+   g_pictureFirstWallNs = -1;
+   g_audioFirstWallNs = -1;
++  g_filmPlaced = false;
+   if (m_window)
+     static_cast<KODI::WINDOWING::WAYLAND::CWinSystemWayland*>(m_window)
+         ->SetFilmOnPanel(m_displaySink != nullptr);
+@@ -1420,6 +1426,7 @@
+   g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
+   g_pictureFirstWallNs = -1;
+   g_audioFirstWallNs = -1;
++  g_filmPlaced = false;
+   {
+     // the clock kept at BuildPipeline's end goes with the pipeline it belongs to
+     GstClock* old = g_pipelineClock.exchange(nullptr, std::memory_order_relaxed);
+@@ -1498,7 +1505,10 @@
+     return; // the film's sound has said nothing yet, so the head start is not known yet
+   if (g_audioFirstWallNs < 0)
+     g_audioFirstWallNs = wallNowNs;
+-  const int64_t headMs = (g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000 + g_soundLatencyMs + g_soundStartMs;
++  const bool firstOfFilm = !g_filmPlaced;
++  const int64_t headStartMs =
++      firstOfFilm ? (g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000 + g_soundStartMs : 0;
++  const int64_t headMs = headStartMs + g_soundLatencyMs;
+   const int64_t heardMs = soundMs - g_soundLatencyMs;
+   // The stamps the sink paces on are the media's own seconds, so the picture due at
+   // a given moment stands at the film's second (clock - base_time): the schedule itself
+@@ -1519,15 +1529,27 @@
+   gst_element_set_base_time(sink, static_cast<GstClockTime>(base));
+   g_screenBaseClockNs.store(base, std::memory_order_relaxed);
+   g_sinkAligned.store(true, std::memory_order_relaxed);
+-  CLog::Log(LOGDEBUG,
+-            "CDVDVideoCodecGStreamer: the sink's schedule is placed where this room hears the film begin: Kodi's audio "
+-            "first said where the film stands {:+.0f} ms after the first picture was handed, which is the head start Kodi "
+-            "its own books admit; this seat's audio path measured {:+.0f} ms behind its own bookkeeping, so the picture "
+-            "waits {:+.0f} ms for the sound in the sink's schedule and not in Kodi's buffer (KODI_GST_SOUND_LATENCY_MS "
+-            "asks for another latency, KODI_GST_SOUND_ANCHOR=0 leaves the schedule where Kodi's books put it)",
+-            static_cast<double>(g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000.0,
+-            static_cast<double>(g_soundLatencyMs),
+-            static_cast<double>(shiftNs) / 1000000.0);
++  g_filmPlaced = true;
++  if (firstOfFilm)
++    CLog::Log(LOGDEBUG,
++              "CDVDVideoCodecGStreamer: the sink's schedule is placed where this room hears the film begin: Kodi's "
++              "audio first said where the film stands {:+.0f} ms after the first picture was handed, which is the head "
++              "start Kodi's own books admit; this seat's audio path measured {:+.0f} ms behind its own bookkeeping, so "
++              "the picture waits {:+.0f} ms for the sound in the sink's schedule and not in Kodi's buffer "
++              "(KODI_GST_SOUND_LATENCY_MS asks for another latency, KODI_GST_SOUND_START_MS the seat's own head start, "
++              "KODI_GST_SOUND_ANCHOR=0 leaves the schedule where Kodi's books put it)",
++              static_cast<double>(g_audioFirstWallNs - g_pictureFirstWallNs) / 1000000.0,
++              static_cast<double>(g_soundLatencyMs),
++              static_cast<double>(shiftNs) / 1000000.0);
++  else
++    CLog::Log(LOGDEBUG,
++              "CDVDVideoCodecGStreamer: after a seek the sink's schedule is placed at the sound as it stands now, "
++              "not at the film's own head start: the picture is at film {:.3f} s, the ear is at {:.3f} s, the picture "
++              "is due {:+.0f} ms from now and only this seat's {:+.0f} ms of audio path is paid",
++              static_cast<double>(filmPts) / 1000.0,
++              static_cast<double>(soundMs) / 1000.0,
++              static_cast<double>(shiftNs) / 1000000.0,
++              static_cast<double>(g_soundLatencyMs));
+ }
+ 
+ bool CDVDVideoCodecGStreamer::AddData(const DemuxPacket& packet)

@@ -1,0 +1,466 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -180,6 +180,55 @@
+   }
+   IShellSurface* GetShellSurface() { return m_shellSurface.get(); }
+ 
++  // ---------------------------------------------------------------------------
++  // The film's control band
++  //
++  // One window of Kodi's own above the film's picture: how far into the film it
++  // is, where that is in the film's own clock, how fast it runs, and the pause
++  // / play / stop squares. YtGst's panel is a window of its own for the same
++  // reason (qml/PlayerWindow.qml: "a frameless, see-through strip that can sit
++  // on top of the picture", the picture window's Wayland child, "so the controls
++  // stay over the picture - also in fullscreen - without ever hiding and
++  // re-showing a window"). Kodi cannot draw any of it in its own window: while a
++  // film plays, the surface that carries Kodi's pixels is the one the film's
++  // sink paints, so anything Kodi drew there would be wiped by the film's next
++  // commit. The band is painted by hand into a shared memory buffer the
++  // compositor was given - the same way the video surface gets its frames, see
++  // CreateVideoPool - and goes up only when what it shows has moved. Being a
++  // window of Kodi's own, made after the film's, it is also the window the
++  // compositor gives the seat keyboard to: that is what makes one press of
++  // escape reach Kodi while a film owns the panel.
++  // ---------------------------------------------------------------------------
++  // The band's own configure answers, defined below the class. Nested here,
++  // not named in the namespace: this source has only using-directives at its
++  // top, so a class defined out here at file scope would be a different class
++  // from one named in KODI::WINDOWING::WAYLAND, and being nested is also what
++  // lets it answer on the window system's behalf without a friend declaration.
++  class CBandShellHandler;
++
++  wayland::surface_t m_bandSurface;
++  std::unique_ptr<IShellSurface> m_bandShell;
++  std::unique_ptr<CBandShellHandler> m_bandHandler;
++  wayland::shm_pool_t m_bandPool;
++  wayland::buffer_t m_bandBuffer;
++  int m_bandFd{-1};
++  void* m_bandMap{nullptr};
++  size_t m_bandBytes{0};
++  int m_bandWidth{0};
++  int m_bandHeight{0};
++  bool m_bandOpen{false};
++  // what the band last showed: it is put up when the bar has moved by a pixel
++  // or the clock it prints by a second, and once more when it has to be cleared
++  // again - over a whole film, a handful of commits a minute.
++  int m_bandShownBar{-1};
++  int m_bandShownTime{-1};
++  bool m_bandShownClear{false};
++
++  bool OpenFilmBand();
++  void PaintFilmBand();
++  void ClearFilmBand();
++  void AckBandConfigure(std::uint32_t serial);
++
+   void PrepareFramePresentation();
+   void FinishFramePresentation();
+   virtual void SetContextSize(CSizeInt size) = 0;
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -77,6 +77,28 @@
+ using namespace std::placeholders;
+ using namespace std::chrono_literals;
+ 
++// The film band's own configure answers. The band is a window of Kodi's own, but
++// it must not answer through CWinSystemWayland::OnConfigure: that is Kodi's main
++// window's size channel, where a configure is a request to resize Kodi's own
++// surface, and for the band it would read as a request to make Kodi as tall as
++// the band. So the band has this handler, which owes the compositor nothing but
++// the serial it was asked on - see AckBandConfigure further down.
++class CWinSystemWayland::CBandShellHandler : public IShellSurfaceHandler
++{
++public:
++  explicit CBandShellHandler(CWinSystemWayland& band) : m_band(band) {}
++
++  void OnConfigure(std::uint32_t serial, CSizeInt size, IShellSurface::StateBitset state) override
++  {
++    m_band.AckBandConfigure(serial);
++  }
++
++  void OnClose() override {}
++
++private:
++  CWinSystemWayland& m_band;
++};
++
+ namespace
+ {
+ 
+@@ -505,6 +527,26 @@
+   for (int slot = 0; slot < VIDEO_WINDOW_BUFFERS; ++slot)
+     ReleaseVideoPool(slot);
+   m_videoSurface = wayland::surface_t();
++
++  // the film's band tears down here as well: it is a window of Kodi's own, and
++  // a Wayland object only goes away with the window system, never between films.
++  m_bandShell.reset();
++  m_bandHandler.reset();
++  m_bandSurface = wayland::surface_t();
++  m_bandBuffer = wayland::buffer_t();
++  m_bandPool = wayland::shm_pool_t();
++  if (m_bandMap)
++  {
++    munmap(m_bandMap, m_bandBytes);
++    m_bandMap = nullptr;
++    m_bandBytes = 0;
++  }
++  if (m_bandFd >= 0)
++  {
++    ::close(m_bandFd);
++    m_bandFd = -1;
++  }
++  m_bandOpen = false;
+   m_videoWindowShown = false;
+   m_windowDecorator.reset();
+   m_seats.clear();
+@@ -1694,6 +1736,12 @@
+   m_shellSurfaceState = state;
+ }
+ 
++void CWinSystemWayland::AckBandConfigure(std::uint32_t serial)
++{
++  if (m_bandShell)
++    m_bandShell->AckConfigure(serial);
++}
++
+ void CWinSystemWayland::OnConfigure(std::uint32_t serial, CSizeInt size, IShellSurface::StateBitset state)
+ {
+   if (m_shellSurfaceInitializing)
+@@ -2149,12 +2197,306 @@
+   }
+ }
+ 
++// ---------------------------------------------------------------------------
++// The film's control band, painted by hand
++//
++// A hand-painted 5x7 alphabet in 2x scale: the band has no font of its own to
++// draw with, and what it has to say is a clock, a rate and a dot. Rows are 5
++// pixels wide, high bit first, left to right.
++static const char* const BAND_CHARS = "0123456789:-x";
++static const unsigned char BAND_GLYPHS[13][7] = {
++    {14, 17, 17, 17, 17, 17, 14}, // 0
++    {2, 6, 2, 2, 2, 2, 10},       // 1
++    {14, 1, 1, 14, 16, 16, 14},   // 2
++    {14, 1, 1, 14, 1, 1, 14},     // 3
++    {10, 10, 10, 31, 2, 2, 2},    // 4
++    {16, 16, 16, 14, 1, 1, 14},   // 5
++    {14, 16, 16, 14, 1, 1, 14},   // 6
++    {14, 1, 1, 1, 1, 1, 1},       // 7
++    {14, 17, 17, 14, 17, 17, 14}, // 8
++    {14, 17, 17, 14, 16, 16, 14}, // 9
++    {0, 4, 0, 0, 4, 0, 0},        // :
++    {0, 0, 0, 14, 0, 0, 0},       // -
++    {17, 10, 4, 10, 17, 0, 0},    // x
++};
++
++// as wide as the panel, this many of its pixels tall; the three squares along
++// its right-hand end each get a field this wide.
++static const int BAND_HEIGHT = 72;
++static const int BAND_BUTTON = 64;
++
++bool CWinSystemWayland::OpenFilmBand()
++{
++  if (m_bandOpen)
++    return true;
++
++  const int width = static_cast<int>(m_surfaceSize.Width());
++  const int height = BAND_HEIGHT;
++  const size_t bytes = static_cast<size_t>(width) * height * 4;
++
++  char const* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
++  if (!runtimeDir)
++  {
++    CLog::Log(LOGWARNING, "Wayland: no XDG_RUNTIME_DIR, the film's band cannot be made");
++    return false;
++  }
++
++  const std::string directory = std::string(runtimeDir) + "/wayland";
++  ::mkdir(directory.c_str(), 0700);
++  const std::string path = directory + "/kodi-band-" + std::to_string(getpid());
++
++  const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
++  if (fd < 0 || ftruncate(fd, static_cast<off_t>(bytes)) != 0)
++  {
++    if (fd >= 0)
++      ::close(fd);
++    CLog::Log(LOGWARNING, "Wayland: the film's band could not be mapped ({} bytes)", bytes);
++    return false;
++  }
++  void* mapping = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++  if (mapping == MAP_FAILED)
++  {
++    ::close(fd);
++    CLog::Log(LOGWARNING, "Wayland: the film's band could not be mapped ({} bytes)", bytes);
++    return false;
++  }
++
++  m_bandFd = fd;
++  m_bandMap = mapping;
++  m_bandBytes = bytes;
++  m_bandWidth = width;
++  m_bandHeight = height;
++
++  m_bandPool = m_shm.create_pool(fd, static_cast<int32_t>(bytes));
++  ::unlink(path.c_str());
++  if (!m_bandPool)
++  {
++    CLog::Log(LOGWARNING, "Wayland: the compositor took no shared memory pool for the film's band");
++    return false;
++  }
++  // the band's buffer carries alpha (argb8888), which is what lets it disappear
++  // between films without its window going away: YtGst's panel stays mapped for
++  // the same reason, since hiding a window destroys its surface and this board's
++  // driver crashes when one is recreated.
++  m_bandBuffer = m_bandPool.create_buffer(0, width, height, width * 4, wayland::shm_format::argb8888);
++  if (!m_bandBuffer)
++  {
++    CLog::Log(LOGWARNING, "Wayland: the compositor took no argb8888 buffer for the film's band");
++    return false;
++  }
++
++  m_bandSurface = m_compositor.create_surface();
++  if (!m_bandSurface)
++  {
++    CLog::Log(LOGWARNING, "Wayland: the compositor gave no surface for the film's band");
++    return false;
++  }
++
++  // The surface is made before the shell, and nothing at all is committed until
++  // the shell and its handler exist: the event pump is up, and a configure that
++  // arrives with nobody listening for it yet is lost - see the note in
++  // CreateNewWindow on creating objects once the pump is running.
++  m_bandHandler = std::make_unique<CBandShellHandler>(*this);
++  IShellSurface* shell =
++      CShellSurfaceXdgShell::TryCreate(*m_bandHandler, *m_connection, m_bandSurface, "Kodi film controls",
++                                        std::string(CCompileInfo::GetAppName()));
++  if (!shell)
++  {
++    shell = new CShellSurfaceWlShell(*m_bandHandler, *m_connection, m_bandSurface, "Kodi film controls",
++                                     std::string(CCompileInfo::GetAppName()));
++  }
++  m_bandShell.reset(shell);
++  m_bandShell->SetWindowed();
++  m_bandShell->Initialize();
++  m_bandShell->SetWindowGeometry(CRectInt{CPointInt{0, m_surfaceSize.Height() - height}, CSizeInt{width, height}});
++
++  m_bandOpen = true;
++  ClearFilmBand();
++  CLog::LogF(LOGINFO, "Wayland: the film's band is open: {}x{} along the bottom, made after the film's window, so "
++                 "the compositor stacks it over the film and gives the seat keyboard to a window of Kodi: one press "
++                 "of escape reaches Kodi",
++             width, height);
++  return true;
++}
++
++// every pixel of the band at alpha 0: the window stays, what it shows is gone.
++void CWinSystemWayland::ClearFilmBand()
++{
++  if (!m_bandOpen || !m_bandMap)
++    return;
++  if (m_bandShownClear)
++    return;
++
++  std::memset(m_bandMap, 0, m_bandBytes);
++  m_bandSurface.attach(m_bandBuffer, 0, 0);
++  m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
++  m_bandSurface.commit();
++  if (m_connection)
++    m_connection->GetDisplay().flush();
++
++  m_bandShownClear = true;
++  m_bandShownBar = -1;
++  m_bandShownTime = -1;
++}
++
++void CWinSystemWayland::PaintFilmBand()
++{
++  if (!m_bandOpen || !m_bandBuffer || !m_bandMap)
++    return;
++
++  // Where the film is and how long it is, in its own clock: the same two numbers
++  // CApplication gives the skin's own seek bar (GetTime, GetTotalTime, both in
++  // fractional seconds).
++  const bool playing = IsFilmOnPanel();
++  const double time = g_application.GetTime();
++  const double total = g_application.GetTotalTime();
++  if (!playing || total <= 0.0)
++  {
++    ClearFilmBand();
++    return;
++  }
++  m_bandShownClear = false;
++
++  float progress = static_cast<float>(time / total);
++  if (progress < 0.0f)
++    progress = 0.0f;
++  if (progress > 1.0f)
++    progress = 1.0f;
++
++  const int barX = 24;
++  const int barWidth = m_bandWidth - 3 * BAND_BUTTON - 2 * barX;
++  const int barY = 12;
++  const int barHeight = 12;
++  const int filled = static_cast<int>(progress * barWidth);
++
++  // Put nothing up unless something a person can see has moved: a pixel of the
++  // bar, or a second of the clock under it.
++  const int shownTime = static_cast<int>(time);
++  if (filled == m_bandShownBar && shownTime == m_bandShownTime)
++    return;
++  m_bandShownBar = filled;
++  m_bandShownTime = shownTime;
++
++  // ARGB8888 little endian: blue, green, red, then alpha.
++  auto put = [this](int x, int y, unsigned char r, unsigned char g, unsigned char b, unsigned char a)
++  {
++    if (x < 0 || y < 0 || x >= m_bandWidth || y >= m_bandHeight)
++      return;
++    unsigned char* pixel = static_cast<unsigned char*>(m_bandMap) + (y * m_bandWidth + x) * 4;
++    pixel[0] = b;
++    pixel[1] = g;
++    pixel[2] = r;
++    pixel[3] = a;
++  };
++  auto box = [&](int x0, int y0, int x1, int y1, unsigned char r, unsigned char g, unsigned char b)
++  {
++    for (int y = y0; y <= y1; ++y)
++      for (int x = x0; x <= x1; ++x)
++        put(x, y, r, g, b, 255);
++  };
++  auto glyph = [&](int x0, int y0, char c)
++  {
++    const char* at = nullptr;
++    for (const char* p = BAND_CHARS; *p; ++p)
++    {
++      if (*p == c)
++      {
++        at = p;
++        break;
++      }
++    }
++    if (!at)
++      return;
++    const size_t index = static_cast<size_t>(at - BAND_CHARS);
++    for (int row = 0; row < 7; ++row)
++    {
++      const unsigned char bits = BAND_GLYPHS[index][row];
++      for (int col = 0; col < 5; ++col)
++      {
++        if (bits & (1 << (4 - col)))
++        {
++          for (int dy = 0; dy < 2; ++dy)
++            for (int dx = 0; dx < 2; ++dx)
++              put(x0 + col * 2 + dx, y0 + row * 2 + dy, 236, 238, 240, 255);
++        }
++      }
++    }
++  };
++  auto text = [&](int x0, int y0, const std::string& s)
++  {
++    int x = x0;
++    for (char c : s)
++    {
++      glyph(x, y0, c);
++      x += 16;
++    }
++  };
++  // h:mm:ss over an hour long, m:ss otherwise: YtGst's formatTime(ms) in
++  // qml/PlayerWindow.qml does the same.
++  auto clock = [](double seconds)
++  {
++    if (seconds < 0.0 || seconds > 1e9)
++      seconds = 0.0;
++    const int totalSeconds = static_cast<int>(seconds);
++    const int hours = totalSeconds / 3600;
++    const int minutes = (totalSeconds % 3600) / 60;
++    const int secs = totalSeconds % 60;
++    const std::string mm = (hours > 0 && minutes < 10) ? "0" + std::to_string(minutes) : std::to_string(minutes);
++    const std::string ss = (secs < 10 ? "0" : "") + std::to_string(secs);
++    if (hours > 0)
++      return std::to_string(hours) + ":" + mm + ":" + ss;
++    return mm + ":" + ss;
++  };
++
++  // the band: near-black, so it reads over a bright film.
++  box(0, 0, m_bandWidth - 1, m_bandHeight - 1, 14, 16, 18);
++
++  // the bar: the film's own length in grey, what has been watched in blue, and
++  // a knob where the film is now - what YtGst's bar is, msAt(px) aside.
++  box(barX, barY, barX + barWidth - 1, barY + barHeight - 1, 68, 72, 78);
++  if (filled > 0)
++    box(barX, barY, barX + std::min(filled, barWidth) - 1, barY + barHeight - 1, 42, 142, 208);
++  box(barX + filled - 2, barY - 4, barX + filled + 1, barY + barHeight + 3, 236, 238, 240);
++
++  // clock and rate under it: where it is, how long it is, how fast it runs.
++  const std::string where = clock(time);
++  const std::string length = clock(total);
++  text(barX, 34, where);
++  text(barX + 16 * static_cast<int>(where.size()) + 8, 34, length);
++  text(barX + 16 * (static_cast<int>(where.size()) + static_cast<int>(length.size())) + 24, 34, "1x");
++
++  // The three squares along the right-hand end, drawn the way YtGst's Canvas
++  // icons are drawn: shapes rather than glyphs. pause (two bars), play (a
++  // triangle pointing right), stop (a square).
++  const int buttonY = 16;
++  const int buttonH = 40;
++  int x = m_bandWidth - 3 * BAND_BUTTON;
++  box(x + 18, buttonY, x + 26, buttonY + buttonH, 236, 238, 240);
++  box(x + 36, buttonY, x + 44, buttonY + buttonH, 236, 238, 240);
++  x += BAND_BUTTON;
++  for (int row = 0; row <= buttonH; ++row)
++  {
++    const int off = (row > 20 ? row - 20 : 20 - row);
++    box(x + 22, buttonY + row, x + 42 - off, buttonY + row, 236, 238, 240);
++  }
++  x += BAND_BUTTON;
++  box(x + 20, buttonY, x + 20 + buttonH, buttonY + buttonH, 236, 238, 240);
++
++  m_bandSurface.attach(m_bandBuffer, 0, 0);
++  m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
++  m_bandSurface.commit();
++  if (m_connection)
++    m_connection->GetDisplay().flush();
++}
++
+ void CWinSystemWayland::SetFilmOnPanel(bool on)
+ {
+   if (m_filmOnPanel == on)
+     return;
+ 
+   m_filmOnPanel = on;
++  if (on)
++    OpenFilmBand();
+   if (!on)
+     m_forceSwap = true;
+   CLog::LogF(LOGINFO,
+--- a/xbmc/windowing/wayland/WinSystemWaylandEGLContext.cpp
++++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContext.cpp
+@@ -134,6 +134,18 @@
+                               "Kodi's surface is not swapped, attached or committed");
+       m_layDownLogged = true;
+     }
++
++    // The band is the one thing Kodi still puts on the panel while it lies down,
++    // and it is asked for at YtGst's pace: its progress timer ticks every 250
++    // ms (PlayerWindow's m_tick), and PaintFilmBand puts nothing up at all
++    // unless the bar or the clock under it has moved.
++    static std::chrono::steady_clock::time_point lastBandAsk{};
++    const auto now = std::chrono::steady_clock::now();
++    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastBandAsk).count() >= 250)
++    {
++      lastBandAsk = now;
++      PaintFilmBand();
++    }
+     return;
+   }
+   m_layDownLogged = false;
+@@ -143,6 +155,8 @@
+   // the freeze a stopped film looks like - so the first frame after the sink lets
+   // go swaps Kodi's own buffer in, whether or not anything was drawn for it.
+   const bool owedToPanel = m_forceSwap.exchange(false);
++  if (!m_bandShownClear)
++    ClearFilmBand();
+ 
+   PrepareFramePresentation();
+ 

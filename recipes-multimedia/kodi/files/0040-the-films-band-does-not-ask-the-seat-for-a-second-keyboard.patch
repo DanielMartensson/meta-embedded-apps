@@ -1,0 +1,71 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -227,10 +227,12 @@
+   // the place last asked for: asking again for the same strip buys a
+   // configure round trip for nothing.
+   int m_bandAskedY{-1};
+-  // the band window is what the compositor has focused while the film owns the
+-  // panel, so the seat's keys come down on this surface: a keyboard of its own
+-  // is what lets one press of escape reach Kodi's OnEvent at all.
+-  std::unique_ptr<CSeatInputProcessing> m_bandSeatInputProcessing;
++  // There is deliberately NO second CSeatInputProcessing for the band's surface.
++  // Measured reason: the keyboard a seat grants is not surface-filtered
++  // (SeatInputProcessing.cpp:AddSeat gives every seat a CInputProcessorKeyboard
++  // whatever m_inputSurface is, and CSeat keeps its handlers in a std::set,
++  // Seat.cpp:86), so Kodi's one processor already receives the presses - a
++  // second would answer every key twice and parse the keymap twice.
+   // what the band last showed: it is put up when the bar has moved by a pixel
+   // or the clock it prints by a second, and once more when it has to be cleared
+   // again - over a whole film, a handful of commits a minute.
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -530,7 +530,6 @@
+ 
+   // the film's band tears down here as well: it is a window of Kodi's own, and
+   // a Wayland object only goes away with the window system, never between films.
+-  m_bandSeatInputProcessing.reset();
+   m_bandShell.reset();
+   m_bandHandler.reset();
+   m_bandSurface = wayland::surface_t();
+@@ -2111,8 +2110,6 @@
+   auto& seatInst = newSeatEmplace.first->second;
+   m_seatInputProcessing->AddSeat(&seatInst);
+   m_windowDecorator->AddSeat(&seatInst);
+-  if (m_bandSeatInputProcessing)
+-    m_bandSeatInputProcessing->AddSeat(&seatInst);
+ }
+ 
+ void CWinSystemWayland::OnSeatRemoved(std::uint32_t name)
+@@ -2124,8 +2121,6 @@
+   {
+     m_seatInputProcessing->RemoveSeat(&seatI->second);
+     m_windowDecorator->RemoveSeat(&seatI->second);
+-    if (m_bandSeatInputProcessing)
+-      m_bandSeatInputProcessing->RemoveSeat(&seatI->second);
+     m_seats.erase(name);
+   }
+ }
+@@ -2329,21 +2324,12 @@
+ 
+   m_bandOpen = true;
+ 
+-  // The band window, being the window over the film, is the window the
+-  // compositor holds the keyboard for: give that surface a processor of its
+-  // own, on the seats this window system already knows.
+-  m_bandSeatInputProcessing = std::make_unique<CSeatInputProcessing>(m_bandSurface, *this);
+-  {
+-    std::unique_lock<CCriticalSection> lock(m_seatsMutex);
+-    for (auto& seat : m_seats)
+-      m_bandSeatInputProcessing->AddSeat(&seat.second);
+-  }
+ 
+   ClearFilmBand();
+   CLog::LogF(LOGINFO,
+              "Wayland: the film's band is open: {}x{}, fullscreen-class over the film, its row taken from the "
+-             "compositor's configure answer; its own surface also has a keyboard and a pointer of Kodi's, so one "
+-             "press of escape, or a click on its buttons, reaches Kodi while the film owns the panel",
++             "compositor's configure answer; the seat's keyboard is Kodi's already, seat-wide, so one press of "
++             "escape reaches Kodi while the film owns the panel",
+              width, height);
+   return true;
+ }
