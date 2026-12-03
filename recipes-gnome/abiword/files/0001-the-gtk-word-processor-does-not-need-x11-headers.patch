@@ -1,0 +1,16 @@
+The seat is a Wayland-only image: x11 is not in DISTRO_FEATURES, so the sysroot
+has no X11 headers and pkg-config has no x11.pc.  AbiWord includes X11/Xlib.h
+in one file and uses nothing from it - what is left of X11 in that file are
+comments about the middle-mouse paste, which GTK handles by itself - so the
+include goes away with the x11 entry of the pkg-config requirement list.
+
+--- a/src/wp/ap/gtk/ap_UnixApp.cpp
++++ b/src/wp/ap/gtk/ap_UnixApp.cpp
+@@ -43,7 +43,6 @@
+ #include <sys/types.h>
+ #include <sys/stat.h>
+ #include <signal.h>
+-#include <X11/Xlib.h>
+ #include <glib.h>
+ #include <gsf/gsf-output-memory.h>
+ 

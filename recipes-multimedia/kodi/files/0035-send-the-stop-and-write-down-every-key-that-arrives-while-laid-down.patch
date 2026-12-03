@@ -1,0 +1,32 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -2170,12 +2170,24 @@
+   // arrives here, so it is answered directly - the media stop message is what the
+   // on-screen cancel button sends, and what the player's own stop does with it is
+   // unchanged: the film ends and Kodi comes back in the state it was in before.
+-  if (IsFilmOnPanel() && type == InputType::KEYBOARD && event.type == XBMC_KEYDOWN &&
+-      event.key.keysym.sym == XBMCK_ESCAPE)
++  // Every key the compositor hands over while the film owns the panel is written
++  // down, so "the key never arrived" can be told apart from "the key arrived and
++  // was answered": one line for the press itself, one when it is escape.
++  if (IsFilmOnPanel() && type == InputType::KEYBOARD && event.type == XBMC_KEYDOWN)
+   {
+-    CLog::Log(LOGINFO, "Wayland: escape cancels the film that owns the panel");
+-    CServiceBroker::GetAppMessenger()->PostMsg(TMSG_MEDIA_STOP);
+-    return;
++    CLog::Log(LOGINFO, "Wayland: key {} reaches Kodi while the film owns the panel",
++              static_cast<int>(event.key.keysym.sym));
++
++    if (event.key.keysym.sym == XBMCK_ESCAPE)
++    {
++      CLog::Log(LOGINFO, "Wayland: escape cancels the film that owns the panel");
++      // Send, not post: posted, the stop waits for the application to come back
++      // around to its message queue, which is what makes a quick press work and
++      // a slow one look like it did nothing. This is the same call the Wink/CEC
++      // adapter peripheral makes when the media has to be stopped now.
++      CServiceBroker::GetAppMessenger()->SendMsg(TMSG_MEDIA_STOP);
++      return;
++    }
+   }
+ 
+   // FIXME

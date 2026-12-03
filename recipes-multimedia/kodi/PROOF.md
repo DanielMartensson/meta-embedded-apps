@@ -856,3 +856,191 @@ worth fixing before any channel list.
 - The gallery rule is the games layer's and asks for a `start.png`/`idle.png`
   pair of the player's own opening frame; nothing here captures Kodi's panel
   yet, and captures belong in `/gamedata/installs/shots/gallery/kodi/`.
+
+## The seat's two clocks, measured with no ears (r0.50 - r0.59)
+
+"The video lags" and "the video is almost 95% dark" are both answers about the
+panel, and both were answered by measurement rather than by eye: where the picture
+stands in the film, where the sound stands in the film, and what the panel actually
+holds. The seat-side rigs named below are measurement only - the seat's Kodi is
+driven over its JSON-RPC so nothing has to be pressed, and each run leaves a clean
+Kodi running afterwards.
+
+### The film that is a ruler
+
+- `/gamedata/media/ruler.mp4`: 15.00 s, 900 frames at 60 fps, video `h264 yuv420p
+  1920x1080` at 34 kb/s, audio `aac 48000 Hz mono` at 46 kb/s. A click every 200 ms
+  on the same stamps as a bar that sweeps once a second, authored A/V offset 0.
+  Read out of its own audio: **75 clicks, first at 0.000 s, spacing min/max/mean 0.200
+  s, drift 0.000 s** - the film is a clean ruler, as assumed.
+- Its picture is thin white marks on black: whole-frame mean luma **0.2**, max 253.
+  So the ruler answers nothing about brightness. Brightness tests use
+  `/gamedata/media/bbb-new.mp4`, whose own mean luma, read from the file, is **237
+  at 2 s, 241 at 7 s, 187 at 12 s**.
+- `/gamedata/media/ruler-plus150.mp4` is the same film with the audio 150 ms late:
+  the sign control, so "+ ms" in a pair row can be told from "- ms".
+
+### The ear, read from the room and not from Kodi
+
+- the seat's `arecord` is tinyalsa's (`/usr/bin/arecord -> aplay`): `-D` picks the
+  PCM, `-f` the sample format, `-t` the **file type**, `-d` the length, the file name
+  positional. The spelling `arecord -f S16_LE -r 48000 -c 2 -t 22 -q <file>` died with
+  `arecord: main:607: unrecognized file format 2`, and every recording made that way
+  was empty.
+- the PCM list carries `pipewire` ("PipeWire Sound Server"), and the server runs as
+  weston (pid 1211 `pipewire`, 1228 `pipewire-pulse`, `XDG_RUNTIME_DIR=/run/user/1000`),
+  so the capture is taken as that user:
+  `su -s /bin/sh weston -c "XDG_RUNTIME_DIR=/run/user/1000 arecord -D pipewire -c 2
+  -r 48000 -f S16_LE -t wav -d 26 -q /home/weston/pwtest.wav"` - and it captures
+  **what the speaker gets**, 26 s of stereo 48 kHz in 4 992 044 bytes.
+- read the click grid out of that file: `/gamedata/media/ruler.mp4` played on
+  **r0.57** gave **73 clicks, spacing min 0.200 / max 0.200 / mean 0.200 s, the last
+  14.400 s after the first where the film's grid says 14.400 s → drift -0.000 s**;
+  on **r0.58**, **one spacing of 0.222 s and a drift of +0.022 s** in 14.4 s.
+- therefore the sound's path - Kodi's audio engine, PipeWire, the room - **neither
+  stutters nor drifts**: at most one 22 ms hiccup in 15 s. What a listener can
+  feel is a **constant phase**, which is what the pair row measures.
+
+### The picture, read from the panel
+
+- `weston-screenshooter` needs `XDG_RUNTIME_DIR=/home/weston WAYLAND_DISPLAY=wayland-1`
+  and runs as weston; the mean luma is then taken from the png with the seat's own
+  ffmpeg (`crop=<w>:<h>:<x>:<y>,scale=1:1,format=gray` + `od -An -tu1`).
+- the dark-panel fault, counted rather than described, same bright film, screenshotted
+  in the middle of the play:
+
+| shape | the png | whole-panel mean luma | the pad probe's own count |
+| --- | --- | --- | --- |
+| the film's own stamps (0053, r0.56) | 11.5 kB / 11.7 kB | **0** | `2 frames in the last second` |
+| the media's own stamps (0058, r0.57) | 2.33 MB / 547 kB | **244 at 4 s, 171 at 12 s** | 45-57 frames a second |
+| `KODI_GST_EMBED=1` | 930 kB | 9 | Kodi's own frame, no film |
+
+  A held picture due 30 times later than the sink's clock lets the sink see one
+  picture a half second, so the panel kept its black - and because the film's window
+  covers the whole panel, the weston desktop behind it went dark with it. `0058`
+  put the media's own stamps back at the default; the same fault showed on the rate
+  axis as the ±400 ms/s correction chase (r0.55: seven 400 ms corrections, 15 s of
+  film across about 25 s of wall, `0.6x`).
+- CPU with a film running: `kodi.bin` 8-10% of one core, weston 3-10%; `KODI_BAND=0`
+  A/B showed the band is not the cost.
+
+### What each round of the chain measured
+
+| patch | the number it moved |
+| --- | --- |
+| `0050` | the sink paces the panel and the picture waits for the film's sound: **59.0-60.6 fps** measured over twelve seconds |
+| `0051` | the hold is latched per film, not chased every second |
+| `0052` | the feeding side waits for the film's first audio sample; `the sound started, 464 packets held for it are fed now` |
+| `0053` | a stamp carries the film's own place - the shape that later starved the sink, kept behind `KODI_GST_FILM_STAMPS=1` |
+| `0054` | the ear's own place in the film, published by `CAudioSinkAE` (`m_playingPts = audioframe.pts + audioframe.duration - GetDelay()`) |
+| `0055`, `0056` | both halves of the measurement printed; the report moved to the audio side's call, since hanging it on the pad probe went silent for whole films |
+| `0057` | the phase decided **once per film**: dead band 30 ms, largest single move 1 s |
+| `0058` | the film's own stamps starve the sink and the panel goes black - the table above |
+| `0059` | the two places are printed even with the media's own stamps: the pad probe keeps `g_lastHandedPtsNs`, the panel stands where the last picture handed to the sink stands, measured **17-24 ms** from the sink's own clock at 60 fps |
+| `0060` | the clock is taken where it exists: `gst_element_get_clock` on a pipeline that has never been started answers **null**, which is why 0057 kept nothing and the pair row never printed; the pad probe adopts that clock with its own `gst_object_ref`, and a missing one now cancels only the branch that needs it |
+
+- the pair row, once a second, is the whole answer in one line. r0.55 on the ruler:
+  `the picture stands -2 ms ahead of the sound, in the film's own place: the panel is
+  at 14.197 s, the ear is at 14.204 s` - the ruler's authored offset is 0, so that is
+  **within one frame at 60 fps**; `0060` adds where the number came from, so the row
+  will read `... the panel is at 14.197 s from the last picture handed to the sink,
+  the ear is at 14.204 s`.
+- the audio engine's own row reads `the sound of the film reached 13.298 s, the audio
+  engine holds 0.760 s, the video side was handed film 13298 ms by kodi_audio_played_ms`
+  all through a film: Kodi keeps about three quarters of a second of sound ahead of
+  the picture it is given, which is the phase the one decision has to place.
+- `Player.GetProperties` in Kodi 21 has **no `cachetime`**: asking for it fails the
+  whole call with `array element at index 3 does not match`, which is how a rig came
+  back printing nothing where a number was wanted.
+
+## r0.75 .. r0.84: the audio-and-picture fault, measured one round at a time (2026-12-03)
+
+The question the seat asked was simple and had been answered wrongly for a dozen rounds:
+`the picture and the sound are out of step, and a jump makes them out of step differently`.
+Every earlier correction was judged by the codec's own report, and that report is a
+prediction, not the panel: `pictureMs = (the pipeline clock - base_time) + origin` is where
+the sink's schedule says the picture stands, so a correction aimed by it is aimed by the
+thing it is trying to move. Proof, on r0.76: the codec's rows said `the picture stands 1 ms
+ahead of the sound` for 40 s while the screenshot said the panel was 1.5 s behind the sound,
+and Kodi's own media clock agreed with the audio engine's row to 0.1 s. Two of the three
+instruments are Kodi's own arithmetic; the one that is not is the screenshot.
+
+The instrument. `/gamedata/media/ruler120b.mp4`: 120.168 s, clean PTS, a bar drawn in its
+own bottom band whose length is the film's second mod 15, verified against four known
+positions (7, 22, 62, 101 s), and whose sound begins with its picture, so the file's own
+A/V offset is zero by construction. The panel's position is read off that bar
+(`crop=1920:120:0:480,scale=60:1,format=gray`, bright pixels / 4 = seconds, quantised to
+0.25 s); the sound's position is Kodi's `CAudioSinkAE` row; the media's position is
+`Player.GetProperties.time`. The rigs print `apart` = bar minus ear for every row:
+`/root/ksteady.sh` opens a film and never jumps; `/root/kdrag4.sh` jumps five times with
+Kodi's own `Player.Seek` and takes a screenshot around each landing.
+
+| round | what it changed | `apart`, film opened, no jump | what that says |
+|---|---|---|---|
+| r0.76 | the panel's place taken as the earlier of the schedule's prediction and the last picture handed to the sink | -1.4 .. -1.6 s for the whole film | the schedule held the sink 1.5 s back |
+| r0.78 | the head start of a film measured (0 ms for this file) plus a seat constant of 1200 ms | -1.4 .. -1.6 s | still held too far back |
+| r0.79 | the feed's phase ceiling raised from 300 ms to 2000 ms | +2.0 .. +2.3 s | the picture ran ahead of the media clock |
+| r0.80 | the phase set, not chased: 400, 1200, 2000 ms | +2.1 s all three times | the phase is not the lever: AddData's pacing can only nap 100 ms per packet |
+| r0.81 | the hold paid at a film's open set to 800 ms, the amount Kodi's audio engine says it holds (every row reads 0.750-0.790 s) | -0.16 .. +0.03 s | the film's beginning in step |
+| r0.82 | a landing paid 1900 ms, in the film-open branch | +1.5 .. +2.6 s after a jump, unchanged | a jump is placed in another branch, and that branch caps the amount at 1000 ms |
+| r0.83 | the landing's amount paid in the seek branch, on top of the measured difference | -0.1 .. -1.0 s | the right lever, overshooting |
+| sweep | KODI_GST_SEEK_HOLD_MS at 2400, 1900, 1400 | -1.0 s, -0.6 s, centred on 0.00 s | the landing's amount on this board is 1400 ms |
+| r0.84 | 1400 ms as the default | start: -0.05 .. -0.26 s; five jumps: every row within +-0.5 s; three further percentage jumps (25, 50, 75%): within +-0.6 s | the film and the landing both in step |
+| r0.85 | the picture held at the film's first frame until the ear has moved 300 ms, then the schedule placed at the ear | +2.98 s behind the ask, apart -0.32 s over ten passes | the wait works; r0.85 itself paid +1.84 s, its arithmetic counted the latency twice and used the newest packet's place |
+| r0.86 | the latency counted once and set to -300 ms, the film's beginning placed at this pipeline's first frame | apart -0.32 s at the open, -0.36 s after a +30 s forward jump | the room's ear and the panel agree within a third of a second |
+| r0.87 | that third of a second paid as `g_soundStartMs{300}`, and the placement row saying `this seat's speakers run -300 ms off what its audio engine reports` | apart -0.11 s over ten passes (steady rows +0.20 s); +30 s forward jump +0.09 s over six passes; -20 s backward jump -1.65 s | the opening and a forward jump are in step; a BACKWARD jump leaves the picture 1.65 s ahead, because the sound restarts cold there (its marks came 3.69 s behind the film, against 0.66 s after a forward jump) |
+| r0.88 | a backward seek pays 1700 ms more at its placement, read from the stamp origin this pipeline last placed and bounded to what the sound needs (KODI_GST_SEEK_BACK_MS) | to be measured on the seat | the cold restart is the missing amount, not the jump's distance |
+
+What stands down, because it was measured not to do anything. The schedule's own
+drift guard: the log shows it moving the sink's schedule +893 ms, then -82 ms, then -65
+ms, then refusing at +2840 ms, and the bar answered none of them; it is off by default
+(`KODI_GST_SOUND_ANCHOR=1` asks for the placement again, `KODI_GST_SOUND_DRIFT=1` for the
+walk). The feeding side's closed loop of 0057: its instrument is the stamp pairing at
+the pad, so it reports its target to the millisecond while the panel stands 2.2 s away
+(`KODI_GST_PUSH_LOOP=1` asks for it). The guessed cost of restarting the sound: r0.70 and
+r0.71 paid 1050 ms, r0.72 "learned" 1050 -> 3114 ms and left the panel frozen for 2.5 s
+after the jump and 1.2 s behind for the rest of the film.
+
+The two measured amounts are properties of this board and are stated as such in the
+code: `g_soundStartMs{800}` (what Kodi's audio engine holds of film between its bookkeeping
+and the speakers, paid where a film's picture is placed) and `g_seekHoldMs{1400}` (the
+buffer the sound refills when it opens a film again, paid where a seek's picture is
+placed). KODI_GST_SOUND_START_MS and KODI_GST_SEEK_HOLD_MS state other amounts.
+
+The panel stayed paced throughout: `the pad probe saw 44..61 frames in the last second`,
+and no `Stillframe detected` row appears in a run. One run froze the film after a jump to
+50% (`the sound of the film reached 25.109 s` for its remaining rows, the bar unmoving
+for 58 s of wall); three further percentage jumps on the same build did not reproduce it,
+so it is recorded as a one-off on a seat whose root partition is 98% full rather than as
+a property of this round.
+
+
+### The room's own ear (the instrument the last three rounds were measured with)
+
+Kodi's own account of the sound is not enough to measure sync with, so the seat was asked
+to record itself: `arecord -D pipewire` as weston takes the mix that reaches the speakers,
+and `aplay /gamedata/media/click.wav` - a 2 kHz click, 50 ms - played three times into that
+same sink at wall moments the rig prints places the recording's axis to within ~30 ms. The
+film carries its own marks: `beeps.mp4` is the ruler film's video, whose bar says the film
+second mod 15, with its 5 Hz tone replaced by one 1 kHz beep at 5, 20, 35, 50, 65, 80, 95 and
+110 s written at BBB's 44.1 kHz stereo AAC, so the file's A/V offset is 0 by construction
+and every beep is a film second the room can be asked about. `beeps48.mp4` is the same beeps
+at 48 kHz mono MP3, to see whether the seat's audio startup is codec-specific - on r0.84 the
+room heard the marks 3.75 s behind the ask for both, and this room's sound runs 2.9-3.0 s
+behind the film once the head start is waited for.
+
+Read that way, the constants the codec states are the room's, not Kodi's:
+
+* the film's sound begins 2.9-3.0 s after a film is asked for, and runs at film rate;
+* the audio engine's `reached` row stands 0.3 s LATER than those speakers, which is why
+  `g_soundLatencyMs` is **-300** and why that row is not usable before its place has run
+  300 ms (at a film's open it reads `reached 0.000 s, the audio engine holds 0.023 s` and
+  then `reached -0.135 s`, three seconds later);
+* the panel's bar, read off screenshots, agrees with the room to 0.1 s at 4x, so the bar
+  stays the picture instrument and `pictureMs` stays a schedule prediction.
+
+Two rig faults found this way, worth keeping because they changed what earlier rows meant:
+`Player.Seek` needs `value` as an OBJECT and counts seconds RELATIVE (a bare number is
+"Invalid type", and `"seconds"` as a top-level parameter is ignored, which lands the film on
+0 - a backward seek of the whole film), and a rig's own time parse must not let `"seconds"`
+match inside `"milliseconds"`.

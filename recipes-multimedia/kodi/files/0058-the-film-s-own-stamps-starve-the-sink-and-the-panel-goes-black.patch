@@ -1,0 +1,80 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -67,7 +67,12 @@
+ // rebuild and moves the anchor. Measured: 464 packets were held for the sound
+ // and fed at once, and stamped to their arrival that let the picture jump 7.7 s
+ // ahead of the sound at the first play. See the pad probe.
+-static bool g_filmStamps{true};
++// The media's own seconds, as the sink counts them, is the default: measured on
++// the seat that the film's own running time (see 0053) starves the sink to `2 frames
++// in the last second` and a panel that screenshots black (11.7 kB against 2.33 MB for
++// the same bright film), while KODI_GST_FILM_STAMPS=0 measures 60-66 a second with
++// the film drawn. KODI_GST_FILM_STAMPS=1 asks for the film's own running time again.
++static bool g_filmStamps{false};
+ static bool g_sinkPacesOwn{false};
+ static int64_t g_stampAnchorClockNs{-1};
+ static int64_t g_stampAnchorPts{-1};
+@@ -105,6 +110,11 @@
+ // How often the pad probe actually runs, printed once a second: measured with
+ // r0.54 that it ran about once a film, not 60 times a second.
+ static std::atomic<int64_t> g_probeCalls{0};
++// The place in the film of the last picture handed downstream, so the report can
++// still say where the panel stands when the stamps are the media's own (see
++// ReportAgainstSound). Measured: the sink is 17-24 ms from its own clock at 60 fps,
++// which is a frame and a half, so this is the panel's place within that.
++static std::atomic<int64_t> g_lastHandedPtsNs{-1};
+ static int64_t g_probeLogWallNs{0};
+ static std::atomic<int64_t> g_audioFilmWallNs{0};
+ 
+@@ -211,10 +221,29 @@
+               "in the film to stand the sound against");
+     return;
+   }
+-  const int64_t pictureMs =
+-      (g_stampAnchorPts +
+-       (static_cast<int64_t>(gst_clock_get_time(clock)) - g_stampAnchorClockNs)) /
+-      1000000;
++  int64_t pictureMs;
++  if (g_stampAnchorPts >= 0)
++  {
++    pictureMs =
++        (g_stampAnchorPts +
++         (static_cast<int64_t>(gst_clock_get_time(clock)) - g_stampAnchorClockNs)) /
++        1000000;
++  }
++  else
++  {
++    // No schedule of its own: the panel stands where the last picture handed
++    // to the sink stands in the film, which at 60 fps measured 17-24 ms from
++    // the sink's own clock, a frame and a half
++    const int64_t handedNs = g_lastHandedPtsNs.load(std::memory_order_relaxed);
++    if (handedNs < 0)
++    {
++      CLog::Log(LOGDEBUG,
++                "CDVDVideoCodecGStreamer: no picture has been handed to the sink yet this second, so the panel has "
++                "no place in the film to stand the sound against");
++      return;
++    }
++    pictureMs = handedNs / 1000000;
++  }
+   const int64_t gapMs = pictureMs - soundMs;
+   CLog::Log(LOGDEBUG,
+             "CDVDVideoCodecGStreamer: the picture stands {} ms ahead of the sound, in the film's own place: the "
+@@ -230,7 +259,7 @@
+   // that begins out of phase is moved by at most one second of film once; after
+   // that nothing moves the stamps, because measured with r0.55 seven 400 ms
+   // corrections held the pictures long enough to slow a 15 s film to 25 s of wall.
+-  if (g_soundPhaseDecided)
++  if (g_soundPhaseDecided || g_stampAnchorPts < 0)
+     return;
+   if (gapMs > -PHASE_DEADBAND_MS && gapMs < PHASE_DEADBAND_MS)
+   {
+@@ -423,6 +452,8 @@
+   }
+ 
+   ++g_probeCalls;
++  if (stamped)
++    g_lastHandedPtsNs.store(static_cast<int64_t>(ptsIn), std::memory_order_relaxed);
+   if (stamped && haveClock)
+   {
+     // the probe's own rate, printed once a second. Measured with r0.55: this pad

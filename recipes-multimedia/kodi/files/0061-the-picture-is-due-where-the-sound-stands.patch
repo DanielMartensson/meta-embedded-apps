@@ -1,0 +1,175 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -103,6 +103,15 @@
+ // that could take it runs 0..2 times a second once the sink paces. The ref is ours
+ // and is let go in Close.
+ static std::atomic<GstClock*> g_pipelineClock{nullptr};
++// The sink whose schedule is placed at the sound (see AlignSinkToSound), borrowed for
++// as long as the pipeline it belongs to is alive; whether that has happened yet; and
++// the film place the schedule was placed at, with the clock time that place is due at.
++// The report reads the panel's place off these, not off the last picture handed to the
++// sink: that one is a queue's length ahead of what the panel is showing.
++static std::atomic<GstElement*> g_alignSink{nullptr};
++static std::atomic<bool> g_sinkAligned{false};
++static std::atomic<int64_t> g_screenFilmNs{-1};
++static std::atomic<int64_t> g_screenBaseClockNs{-1};
+ // The phase of picture against sound is decided once per film: a film that starts
+ // out of phase is moved once, and nothing after that moves the stamps, because a
+ // correction every second is a hold every second and that is how a film is slowed.
+@@ -200,7 +209,8 @@
+     return;
+   }
+ 
+-  if (g_stampAnchorPts < 0 && g_lastHandedPtsNs.load(std::memory_order_relaxed) < 0)
++  if (g_stampAnchorPts < 0 && g_lastHandedPtsNs.load(std::memory_order_relaxed) < 0 &&
++      g_screenFilmNs.load(std::memory_order_relaxed) < 0)
+   {
+     CLog::Log(LOGDEBUG,
+               "CDVDVideoCodecGStreamer: the sound is at film {:.3f} s, and no picture has reached the sink yet, so "
+@@ -233,19 +243,34 @@
+   }
+   else
+   {
+-    // No schedule of its own: the panel stands where the last picture handed
+-    // to the sink stands in the film, which at 60 fps measured 17-24 ms from
+-    // the sink's own clock, a frame and a half
+-    const int64_t handedNs = g_lastHandedPtsNs.load(std::memory_order_relaxed);
+-    if (handedNs < 0)
++    // The panel stands where the sink's own schedule places the picture: that
++    // schedule was placed at the sound on the first picture fed (see
++    // AlignSinkToSound), so the picture's place now is that first place plus the
++    // clock's run since. This is the panel; the last picture handed to the sink is
++    // a queue's length ahead of what is on it (measured with r0.59: 3.9 s).
++    const int64_t screenFilmNs = g_screenFilmNs.load(std::memory_order_relaxed);
++    const int64_t screenBaseNs = g_screenBaseClockNs.load(std::memory_order_relaxed);
++    if (screenFilmNs >= 0 && screenBaseNs >= 0 && clock != nullptr)
++    {
++      pictureMs =
++          (screenFilmNs +
++           (static_cast<int64_t>(gst_clock_get_time(clock)) - screenBaseNs)) /
++          1000000;
++      whence = "where the sink's own schedule places the picture, placed at the sound when the film started";
++    }
++    else
+     {
+-      CLog::Log(LOGDEBUG,
+-                "CDVDVideoCodecGStreamer: no picture has been handed to the sink yet this second, so the panel has "
+-                "no place in the film to stand the sound against");
+-      return;
++      const int64_t handedNs = g_lastHandedPtsNs.load(std::memory_order_relaxed);
++      if (handedNs < 0)
++      {
++        CLog::Log(LOGDEBUG,
++                  "CDVDVideoCodecGStreamer: no picture has been handed to the sink yet this second, so the panel has "
++                  "no place in the film to stand the sound against");
++        return;
++      }
++      pictureMs = handedNs / 1000000;
++      whence = "the last picture handed to the sink";
+     }
+-    pictureMs = handedNs / 1000000;
+-    whence = "the last picture handed to the sink";
+   }
+   const int64_t gapMs = pictureMs - soundMs;
+   CLog::Log(LOGDEBUG,
+@@ -920,6 +945,12 @@
+   m_decoder = decoder;
+   m_appsink = sink;
+   m_displaySink = display;
++  // the sink's schedule is placed at the sound on the first picture that is fed, and
++  // the report reads the panel's place off that schedule: see AlignSinkToSound
++  g_alignSink.store(display, std::memory_order_relaxed);
++  g_sinkAligned.store(false, std::memory_order_relaxed);
++  g_screenFilmNs.store(-1, std::memory_order_relaxed);
++  g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
+   if (m_window)
+     static_cast<KODI::WINDOWING::WAYLAND::CWinSystemWayland*>(m_window)
+         ->SetFilmOnPanel(m_displaySink != nullptr);
+@@ -946,11 +977,6 @@
+   g_stampAnchorClockNs = -1;
+   g_stampAnchorPts = -1;
+   g_soundPhaseDecided = false;
+-  {
+-    GstClock* old = g_pipelineClock.exchange(nullptr, std::memory_order_relaxed);
+-    if (old != nullptr)
+-      gst_object_unref(static_cast<gpointer>(old));
+-  }
+   g_stampLastPts = -1;
+   m_wallBaseSet = false;
+   m_pushPhaseMs = 0;
+@@ -1266,6 +1292,17 @@
+   m_decoder = nullptr;
+   m_appsink = nullptr;
+   m_displaySink = nullptr;
++  g_alignSink.store(nullptr, std::memory_order_relaxed);
++  g_sinkAligned.store(false, std::memory_order_relaxed);
++  g_screenFilmNs.store(-1, std::memory_order_relaxed);
++  g_screenBaseClockNs.store(-1, std::memory_order_relaxed);
++  {
++    // the clock kept at BuildPipeline's end goes with the pipeline it belongs to
++    GstClock* old = g_pipelineClock.exchange(nullptr, std::memory_order_relaxed);
++    if (old != nullptr)
++      gst_object_unref(static_cast<gpointer>(old));
++  }
++
+   if (m_window)
+     static_cast<KODI::WINDOWING::WAYLAND::CWinSystemWayland*>(m_window)
+         ->SetFilmOnPanel(false);
+@@ -1302,6 +1339,47 @@
+   m_windowShown = false;
+ }
+ 
++// Place the sink's schedule where the sound stands, once per pipeline.
++//
++// A picture's running time begins at this pipeline's first packet (m_ptsBase), and the
++// sink shows a picture when base_time + that running time comes due. base_time is the
++// moment the pipeline went to PLAYING, which on the seat is seconds before Kodi's audio
++// sink has opened the film's sound: measured with r0.59, `the picture stands 3912 ms
++// ahead of the sound` from the first second to the last, and a seek to the start was in
++// sync because the audio was already open by then. Holding packets (0052) cannot fix
++// this: the packets are not what is due, base_time is.
++//
++// So if the sound stands at film S now and this picture is at film P, the picture is
++// due when the sound reaches P: base_time = clock_now + (P - S). A picture already at
++// P when the sound is at S waits P - S; a picture behind the sound is due at once.
++static void AlignSinkToSound(int64_t filmPts)
++{
++  if (g_sinkAligned.load(std::memory_order_relaxed))
++    return;
++  GstElement* sink = g_alignSink.load(std::memory_order_relaxed);
++  if (sink == nullptr || filmPts == static_cast<int64_t>(DVD_NOPTS_VALUE))
++    return;
++  GstClock* clock = gst_element_get_clock(sink);
++  if (clock == nullptr)
++    return;
++  const int64_t clockNow = static_cast<int64_t>(gst_clock_get_time(clock));
++  const int64_t soundMs = kodi_audio_film_ms();
++  const int64_t soundNs = soundMs >= 0 ? soundMs * 1000000 : 0;
++  const int64_t filmNs = filmPts * 1000;
++  const int64_t base = clockNow + filmNs - soundNs;
++  gst_element_set_base_time(sink, static_cast<GstClockTime>(base));
++  g_screenFilmNs.store(filmNs, std::memory_order_relaxed);
++  g_screenBaseClockNs.store(base, std::memory_order_relaxed);
++  g_sinkAligned.store(true, std::memory_order_relaxed);
++  CLog::Log(LOGDEBUG,
++            "CDVDVideoCodecGStreamer: the sink's schedule is placed at the sound: this picture is at film {:.3f} s, "
++            "the sound is at {:.3f} s, so the picture is due {:+.0f} ms from now and the panel follows the sound from "
++            "here",
++            static_cast<double>(filmNs) / 1000000000.0,
++            soundMs < 0 ? 0.0 : static_cast<double>(soundMs) / 1000.0,
++            static_cast<double>(base - clockNow) / 1000000.0);
++}
++
+ bool CDVDVideoCodecGStreamer::AddData(const DemuxPacket& packet)
+ {
+   if (!m_opened)
+@@ -1400,6 +1478,9 @@
+     }
+   }
+ 
++  // the first picture after a rebuild places the sink's schedule at the sound
++  AlignSinkToSound(m_pts);
++
+   // two goes: the first feeds the pipeline as it stands, the second happens
+   // behind a drain, once the pipeline has been rebuilt and the converter re-armed
+   // so the parameter sets are inlined again in front of the packet

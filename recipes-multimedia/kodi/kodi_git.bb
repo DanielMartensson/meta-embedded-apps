@@ -141,6 +141,41 @@ SRC_URI = " \
     file://0021-measure-where-the-sound-is-in-the-pipewire-audio-sink.patch \
     file://0022-start-kodi-with-the-shape-the-panel-answers.patch \
     file://0029-give-the-sink-kodi-s-own-surface-a-buffer-of-its-own.patch \
+    file://0030-let-kodi-lay-down-while-the-film-owns-the-panel.patch \
+    file://0032-film-owns-the-panel-no-draw-no-swap-no-commit-and-escape.patch \
+    file://0033-swap-kodi-own-buffer-back-onto-the-panel-when-the-film-lets-go.patch \
+    file://0034-while-the-sink-owns-the-panel-kodi-does-not-wait-for-a-render-buffer.patch \
+    file://0035-send-the-stop-and-write-down-every-key-that-arrives-while-laid-down.patch \
+    file://0036-film-band-window-with-progress-bar-clock-and-buttons.patch \
+    file://0037-the-films-band-is-a-window-of-kodis-own-that-keeps-its-place-over-the-film-and-holds-the-seat-keyboard.patch \
+    file://0038-the-films-band-is-placed-by-its-own-configure-answer.patch \
+    file://0040-the-films-band-does-not-ask-the-seat-for-a-second-keyboard.patch \
+    file://0041-the-films-band-attaches-its-rows-inside-its-own-surface.patch \
+    file://0042-the-films-band-is-a-plain-window-whose-buffer-is-the-whole-panel.patch \
+    file://0043-the-band-s-first-commit-waits-for-the-film-s-own-window.patch \
+    file://0044-the-films-window-is-a-plain-panel-sized-window-not-a-fullscreen-one.patch \
+    file://0045-the-band-is-mapped-after-the-films-window-and-put-on-top-again.patch \
+    file://0047-the-band-s-three-squares-and-its-bar-answer-the-pointer.patch \
+    file://0048-the-band-s-clicks-reach-kodi-and-the-strip-sits-above-the-panel.patch \
+    file://0049-the-band-draws-the-pointer-s-arrow-itself.patch \
+    file://0050-the-sink-paces-the-panel-and-the-picture-waits-for-the-sound.patch \
+    file://0051-the-picture-s-hold-for-the-sound-is-latched-not-chased.patch \
+    file://0052-the-picture-does-not-start-before-the-film-s-sound-does.patch \
+    file://0053-with-the-sink-pacing-a-stamp-carries-the-film-s-own-place.patch \
+    file://0054-the-ear-s-own-place-in-the-film-is-what-the-picture-stands-on.patch \
+    file://0055-both-halves-of-the-measurement-say-what-they-saw.patch \
+    file://0056-the-report-runs-on-the-sound-not-on-the-pad-probe.patch \
+    file://0057-the-film-s-phase-is-set-once-not-chased-every-second.patch \
+    file://0058-the-film-s-own-stamps-starve-the-sink-and-the-panel-goes-black.patch \
+    file://0059-the-two-places-in-the-film-are-printed-even-with-the-medias-own-stamps.patch \
+    file://0060-the-clock-is-taken-where-it-exists-and-a-missing-one-cancels-nothing.patch \
+    file://0061-the-picture-is-due-where-the-sound-stands.patch \
+    file://0062-the-picture-stays-on-the-sound-while-the-sound-settles.patch \
+    file://0063-the-picture-is-not-held-in-kodi-s-own-buffer-and-a-placement-cannot-jump-the-film.patch \
+    file://0064-the-sink-s-schedule-is-placed-where-this-room-hears-the-film-begin.patch \
+    file://0065-the-picture-pays-the-film-s-head-start-measured-in-kodi-s-own-books.patch \
+    file://0066-a-seek-is-placed-at-the-sound-not-at-the-film-s-head-start.patch \
+    file://0067-a-drag-is-not-a-drift-and-a-seek-places-the-schedule-now.patch \
     http://mirrors.kodi.tv/build-deps/sources/flatbuffers-23.3.3.tar.gz;unpack=false;sha512sum=4066c94f2473c7ea16917d29a613e16f840a329089c88e0bdbdb999aef3442ba00abfd2aa92266fa9c067e399dc88e6f0ccac40dc151378857e665638e78bbf0 \
     http://mirrors.kodi.tv/build-deps/sources/fstrcmp-0.7.D001.tar.gz;unpack=false;sha512sum=aaeb0227afd5ada5955cbe6a565254ff88d2028d677d199c00e03b7cb5de1f2c69b18e6e8b032e452350a8eda7081807b01765adbeb8476eaf803d9de6e5509c \
     http://mirrors.kodi.tv/build-deps/sources/libudfread-1.1.2.tar.gz;unpack=false;sha512sum=3069feb5db40288beb5b112b285186162a704f0fdd3cf67a17fd4eeea015f2cfcfbb455b7aa7c3d79d00fd095a3fd11cffc7b121dce94d99c3b06a509a8977d2 \
@@ -165,7 +200,7 @@ inherit cmake
 # PKGR pinned, as the rest of this layer pins: the deb's version must sort above
 # what a board already carries, or dpkg -i on the seat refuses rather than
 # replacing. Bumped per release line of this recipe, not per rebuild.
-PKGR = "r0.30"
+PKGR = "r0.88"
 
 # Everything Kodi links that this collection has a recipe for, named
 # individually (waylandpp-native is named because Kodi's Wayland client is

@@ -1,0 +1,117 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -217,6 +217,10 @@
+   int m_bandWidth{0};
+   int m_bandHeight{0};
+   bool m_bandOpen{false};
++  // the band window is what the compositor has focused while the film owns the
++  // panel, so the seat's keys come down on this surface: a keyboard of its own
++  // is what lets one press of escape reach Kodi's OnEvent at all.
++  std::unique_ptr<CSeatInputProcessing> m_bandSeatInputProcessing;
+   // what the band last showed: it is put up when the bar has moved by a pixel
+   // or the clock it prints by a second, and once more when it has to be cleared
+   // again - over a whole film, a handful of commits a minute.
+@@ -228,6 +232,9 @@
+   void PaintFilmBand();
+   void ClearFilmBand();
+   void AckBandConfigure(std::uint32_t serial);
++  // ask the compositor, on the band's own behalf, for the place the band must
++  // not lose: over the film's picture, along its bottom edge.
++  void KeepBandOnPanel();
+ 
+   void PrepareFramePresentation();
+   void FinishFramePresentation();
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -530,6 +530,7 @@
+ 
+   // the film's band tears down here as well: it is a window of Kodi's own, and
+   // a Wayland object only goes away with the window system, never between films.
++  m_bandSeatInputProcessing.reset();
+   m_bandShell.reset();
+   m_bandHandler.reset();
+   m_bandSurface = wayland::surface_t();
+@@ -2105,6 +2106,8 @@
+   auto& seatInst = newSeatEmplace.first->second;
+   m_seatInputProcessing->AddSeat(&seatInst);
+   m_windowDecorator->AddSeat(&seatInst);
++  if (m_bandSeatInputProcessing)
++    m_bandSeatInputProcessing->AddSeat(&seatInst);
+ }
+ 
+ void CWinSystemWayland::OnSeatRemoved(std::uint32_t name)
+@@ -2116,6 +2119,8 @@
+   {
+     m_seatInputProcessing->RemoveSeat(&seatI->second);
+     m_windowDecorator->RemoveSeat(&seatI->second);
++    if (m_bandSeatInputProcessing)
++      m_bandSeatInputProcessing->RemoveSeat(&seatI->second);
+     m_seats.erase(name);
+   }
+ }
+@@ -2306,11 +2311,27 @@
+                                      std::string(CCompileInfo::GetAppName()));
+   }
+   m_bandShell.reset(shell);
+-  m_bandShell->SetWindowed();
++  // Fullscreen-class, with a window geometry that is only the strip: told
++  // that way, weston puts the band's own pixels where Kodi asks for them, and
++  // the rest of the window carries nothing (the buffer is alpha 0 outside the
++  // strip). Asked as a plain window, weston placed it where it liked - measured
++  // at (0,343)->(1920,415) with the r0.36 round.
+   m_bandShell->Initialize();
++  m_bandShell->SetFullScreen(m_lastSetOutput, 0.0f);
+   m_bandShell->SetWindowGeometry(CRectInt{CPointInt{0, m_surfaceSize.Height() - height}, CSizeInt{width, height}});
+ 
+   m_bandOpen = true;
++
++  // The band window, being the window over the film, is the window the
++  // compositor holds the keyboard for: give that surface a processor of its
++  // own, on the seats this window system already knows.
++  m_bandSeatInputProcessing = std::make_unique<CSeatInputProcessing>(m_bandSurface, *this);
++  {
++    std::unique_lock<CCriticalSection> lock(m_seatsMutex);
++    for (auto& seat : m_seats)
++      m_bandSeatInputProcessing->AddSeat(&seat.second);
++  }
++
+   ClearFilmBand();
+   CLog::LogF(LOGINFO, "Wayland: the film's band is open: {}x{} along the bottom, made after the film's window, so "
+                  "the compositor stacks it over the film and gives the seat keyboard to a window of Kodi: one press "
+@@ -2319,6 +2340,20 @@
+   return true;
+ }
+ 
++// The film's window may take the panel back from the band at any time - the
++// r0.36 run lost the band 17 s into a film that was still playing - so the
++// band asks for its own place again on the compositor's behalf every time it
++// has something to show: one xdg request a second at most, next to a commit
++// that costs a hundred times the pixels it writes.
++void CWinSystemWayland::KeepBandOnPanel()
++{
++  if (!m_bandShell || !m_bandOpen)
++    return;
++  m_bandShell->SetFullScreen(m_lastSetOutput, 0.0f);
++  m_bandShell->SetWindowGeometry(
++      CRectInt{CPointInt{0, m_surfaceSize.Height() - m_bandHeight}, CSizeInt{m_bandWidth, m_bandHeight}});
++}
++
+ // every pixel of the band at alpha 0: the window stays, what it shows is gone.
+ void CWinSystemWayland::ClearFilmBand()
+ {
+@@ -2328,6 +2363,7 @@
+     return;
+ 
+   std::memset(m_bandMap, 0, m_bandBytes);
++  KeepBandOnPanel();
+   m_bandSurface.attach(m_bandBuffer, 0, 0);
+   m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
+   m_bandSurface.commit();
+@@ -2482,6 +2518,7 @@
+   x += BAND_BUTTON;
+   box(x + 20, buttonY, x + 20 + buttonH, buttonY + buttonH, 236, 238, 240);
+ 
++  KeepBandOnPanel();
+   m_bandSurface.attach(m_bandBuffer, 0, 0);
+   m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
+   m_bandSurface.commit();

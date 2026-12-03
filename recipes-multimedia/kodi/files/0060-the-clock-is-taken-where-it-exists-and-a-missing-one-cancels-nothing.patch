@@ -1,0 +1,57 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -214,14 +214,16 @@
+   // arithmetic the sink itself uses when it holds a picture until its stamp is
+   // due, which is why picture and sound can be compared at all
+   GstClock* clock = g_pipelineClock.load(std::memory_order_relaxed);
+-  if (clock == nullptr)
++  int64_t pictureMs;
++  const char* whence = nullptr;
++  if (g_stampAnchorPts >= 0 && clock == nullptr)
+   {
+     CLog::Log(LOGDEBUG,
+-              "CDVDVideoCodecGStreamer: this film's pipeline has no clock of its own yet, so the panel has no place "
+-              "in the film to stand the sound against");
++              "CDVDVideoCodecGStreamer: the panel has a schedule of stamps, {:.3f} s into the film, but this film's "
++              "pipeline has no clock to pace them on, so the pair is not reported",
++              static_cast<double>(g_stampAnchorPts) / 1000000000.0);
+     return;
+   }
+-  int64_t pictureMs;
+   if (g_stampAnchorPts >= 0)
+   {
+     pictureMs =
+@@ -243,13 +245,16 @@
+       return;
+     }
+     pictureMs = handedNs / 1000000;
++    whence = "the last picture handed to the sink";
+   }
+   const int64_t gapMs = pictureMs - soundMs;
+   CLog::Log(LOGDEBUG,
+             "CDVDVideoCodecGStreamer: the picture stands {} ms ahead of the sound, in the film's own place: the "
+-            "panel is at {:.3f} s, the ear is at {:.3f} s",
++            "panel is at {:.3f} s from {}, the ear is at {:.3f} s",
+             gapMs,
+             static_cast<double>(pictureMs) / 1000.0,
++            whence != nullptr ? whence
++                              : "the schedule of stamps the sink paces the panel on",
+             static_cast<double>(soundMs) / 1000.0);
+ 
+   if (!g_soundAnchorOn)
+@@ -434,6 +439,15 @@
+   if (owner)
+   {
+     clock = gst_element_get_clock(owner);
++    if (clock != nullptr && g_pipelineClock.load(std::memory_order_relaxed) == nullptr)
++    {
++      // The pipeline has no clock when it is made: `gst_element_get_clock` on an element
++      // that has never been started answers null, which is why 0057 kept nothing and the
++      // report gave up. Take the clock this picture is running on, and keep our own
++      // reference, because the probe's use above borrows it
++      gst_object_ref(clock);
++      g_pipelineClock.store(clock, std::memory_order_relaxed);
++    }
+     if (clock)
+       clockNs = gst_clock_get_time(clock);
+     gst_object_unref(owner);

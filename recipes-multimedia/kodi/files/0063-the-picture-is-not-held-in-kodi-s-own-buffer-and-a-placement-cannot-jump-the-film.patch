@@ -1,0 +1,45 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -59,7 +59,14 @@
+ // into a bounded queue and fed in order when the sound starts: no picture is
+ // lost, and the film's schedule begins where the sound does. Six seconds of
+ // waiting is the cap, so a film with no audio track still plays.
+-static bool g_paceFeedOnSound{true};
++// Holding video packets does not park a film: measured with r0.61, while the gate
++// held, Kodi read the film ahead and the first picture handed back stood at film
++// 8.883 s although the sound stood at 0.726 s, so the schedule was placed 8157 ms
++// late and the panel's first seconds were not the film's first seconds. The sink's
++// own schedule is what can wait for free, since it paces the pictures already
++// handed (see AlignSinkToSound); Kodi's buffer is not. KODI_GST_PACE_ON_SOUND=1
++// brings the hold back for the A/B.
++static bool g_paceFeedOnSound{false};
+ // With the sink pacing the panel, a stamp is what decides when a frame is shown,
+ // so it carries the film's own place and not the moment the frame arrived. The
+ // anchor is the first frame after a (re)start and its position on the pipeline's
+@@ -1413,7 +1420,25 @@
+   const int64_t soundMs = kodi_audio_film_ms();
+   const int64_t soundNs = soundMs >= 0 ? soundMs * 1000000 : 0;
+   const int64_t filmNs = filmPts * 1000;
+-  const int64_t base = clockNow + filmNs - soundNs;
++  int64_t shiftNs = filmNs - soundNs;
++  // A placement is only worth making where the picture and the sound stand within
++  // one second of each other, which is a phase. Further apart than that, the film
++  // has been read ahead of its own sound (measured 8.157 s with the feed gate holding
++  // packets) and moving the schedule by that much would put the panel's start
++  // seconds into the film. What is asked for there is no hold at all, so the shift
++  // is clamped to one second and the fault is named instead of hidden.
++  const int64_t PLACE_MAX_SHIFT_NS{1000000000};
++  if (shiftNs > PLACE_MAX_SHIFT_NS || shiftNs < -PLACE_MAX_SHIFT_NS)
++  {
++    CLog::Log(LOGWARNING,
++              "CDVDVideoCodecGStreamer: the sink's schedule is not moved: this picture stands at film {:.3f} s while "
++              "the sound stands at {:.3f} s, further apart than one second, which is a film read ahead of its own "
++              "sound rather than a phase to move",
++              static_cast<double>(filmNs) / 1000000000.0,
++              soundMs < 0 ? 0.0 : static_cast<double>(soundMs) / 1000.0);
++    shiftNs = shiftNs > 0 ? PLACE_MAX_SHIFT_NS : -PLACE_MAX_SHIFT_NS;
++  }
++  const int64_t base = clockNow + shiftNs;
+   gst_element_set_base_time(sink, static_cast<GstClockTime>(base));
+   g_screenFilmNs.store(filmNs, std::memory_order_relaxed);
+   g_screenBaseClockNs.store(base, std::memory_order_relaxed);

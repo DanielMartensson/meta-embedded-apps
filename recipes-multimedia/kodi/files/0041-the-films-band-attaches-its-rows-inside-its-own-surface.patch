@@ -1,0 +1,111 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.h
++++ b/xbmc/windowing/wayland/WinSystemWayland.h
+@@ -224,9 +224,13 @@
+   // the r0.36 round, while the panel and the film's window are 1920x1080.
+   int m_bandSurfaceWidth{0};
+   int m_bandSurfaceHeight{0};
+-  // the place last asked for: asking again for the same strip buys a
+-  // configure round trip for nothing.
+-  int m_bandAskedY{-1};
++  // where inside the band's own surface its 72 rows are attached: the
++  // compositor is not asked to move the window (measured: it puts the window
++  // where it likes and the geometry's x/y are only a hint inside it), the
++  // rows are attached where they belong instead.
++  int m_bandOffsetY{0};
++  // the geometry last asked for, so the ask happens once, not per commit.
++  int m_bandAskedHeight{-1};
+   // There is deliberately NO second CSeatInputProcessing for the band's surface.
+   // Measured reason: the keyboard a seat grants is not surface-filtered
+   // (SeatInputProcessing.cpp:AddSeat gives every seat a CInputProcessorKeyboard
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -1742,7 +1742,7 @@
+   // configure is only a fact about the panel, kept for KeepBandOnPanel.
+   m_bandSurfaceWidth = width;
+   m_bandSurfaceHeight = height;
+-  m_bandAskedY = -1;
++  m_bandAskedHeight = -1;
+   if (m_bandShell)
+     m_bandShell->AckConfigure(serial);
+ }
+@@ -2320,6 +2320,9 @@
+   // so the strip cut the film across the middle instead of along its bottom
+   // edge - which is also what proved the band is drawn over the film at all.
+   m_bandShell->Initialize();
++  // Asked while the film's window exists but before this window system says
++  // the film owns the panel: this is when the fullscreen class was won in the
++  // r0.38 round, so it is asked here as well as on every commit.
+   m_bandShell->SetFullScreen(m_lastSetOutput, 0.0f);
+ 
+   m_bandOpen = true;
+@@ -2344,24 +2347,37 @@
+   if (!m_bandShell || !m_bandOpen)
+     return;
+ 
+-  // No answer yet: nothing to place, and guessing is what put the band across
+-  // the middle of the film in the two rounds before.
++  // Nothing is placed on a guess: the row comes from the band's own configure
++  // answer, measured 1920x1080, and m_surfaceSize is not that (1920x576 in the
++  // r0.38 round, 1920x415 in the r0.36 round, both putting the strip across the
++  // middle of a 1920x1080 film).
+   if (m_bandSurfaceHeight <= m_bandHeight)
+     return;
+ 
+-  const int y = m_bandSurfaceHeight - m_bandHeight;
+-  if (y == m_bandAskedY)
+-    return;
+-  m_bandAskedY = y;
++  m_bandOffsetY = m_bandSurfaceHeight - m_bandHeight;
+ 
++  // The fullscreen class is what put the band in front of the film's window
++  // once (r0.38: the band's view in Layer 4 pos 0xb0000000, the film's in
++  // Layer 6 pos 0x50000000, and the band's colours on the panel), and not
++  // re-winning it is what hid the band in r0.40, so it is asked again with
++  // every commit - one message a second, next to a commit that costs a
++  // hundred times the pixels - and whether the handle it names is real is
++  // printed so the next scene dump can be read instead of guessed.
+   m_bandShell->SetFullScreen(m_lastSetOutput, 0.0f);
+-  m_bandShell->SetWindowGeometry(
+-      CRectInt{CPointInt{0, y}, CSizeInt{m_bandSurfaceWidth, m_bandHeight}});
++
++  if (m_bandAskedHeight != m_bandSurfaceHeight)
++  {
++    m_bandAskedHeight = m_bandSurfaceHeight;
++    m_bandShell->SetWindowGeometry(
++        CRectInt{CPointInt{0, 0}, CSizeInt{m_bandSurfaceWidth, m_bandSurfaceHeight}});
++  }
+ 
+   CLog::LogF(LOGINFO,
+-             "Wayland: the film's band is along the bottom edge of the panel: the compositor says the band's own "
+-             "surface is {}x{}, so its {} pixel strip is y {}..{} of it",
+-             m_bandSurfaceWidth, m_bandSurfaceHeight, m_bandHeight, y, m_bandSurfaceHeight - 1);
++             "Wayland: the film's band: the compositor says its own surface is {}x{}; its {} pixel rows are attached "
++             "at y {}, the geometry asked for is the whole panel, and the fullscreen class is asked again for the "
++             "layer - the output handle the ask names is {}",
++             m_bandSurfaceWidth, m_bandSurfaceHeight, m_bandOffsetY, m_bandOffsetY + m_bandHeight - 1,
++             (!m_lastSetOutput ? "empty" : "valid"));
+ }
+ 
+ // every pixel of the band at alpha 0: the window stays, what it shows is gone.
+@@ -2374,8 +2390,8 @@
+ 
+   std::memset(m_bandMap, 0, m_bandBytes);
+   KeepBandOnPanel();
+-  m_bandSurface.attach(m_bandBuffer, 0, 0);
+-  m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
++  m_bandSurface.attach(m_bandBuffer, 0, m_bandOffsetY);
++  m_bandSurface.damage(0, m_bandOffsetY, m_bandWidth, m_bandHeight);
+   m_bandSurface.commit();
+   if (m_connection)
+     m_connection->GetDisplay().flush();
+@@ -2529,8 +2545,8 @@
+   box(x + 20, buttonY, x + 20 + buttonH, buttonY + buttonH, 236, 238, 240);
+ 
+   KeepBandOnPanel();
+-  m_bandSurface.attach(m_bandBuffer, 0, 0);
+-  m_bandSurface.damage(0, 0, m_bandWidth, m_bandHeight);
++  m_bandSurface.attach(m_bandBuffer, 0, m_bandOffsetY);
++  m_bandSurface.damage(0, m_bandOffsetY, m_bandWidth, m_bandHeight);
+   m_bandSurface.commit();
+   if (m_connection)
+     m_connection->GetDisplay().flush();

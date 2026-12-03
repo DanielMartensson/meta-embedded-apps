@@ -1,0 +1,17 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecGStreamer.cpp
+@@ -200,11 +200,11 @@
+     return;
+   }
+ 
+-  if (g_stampAnchorPts < 0)
++  if (g_stampAnchorPts < 0 && g_lastHandedPtsNs.load(std::memory_order_relaxed) < 0)
+   {
+     CLog::Log(LOGDEBUG,
+-              "CDVDVideoCodecGStreamer: the sound is at film {:.3f} s but the panel has no schedule of its own to "
+-              "compare with yet",
++              "CDVDVideoCodecGStreamer: the sound is at film {:.3f} s, and no picture has reached the sink yet, so "
++              "the panel has nothing to stand the sound against",
+               static_cast<double>(soundMs) / 1000.0);
+     return;
+   }
