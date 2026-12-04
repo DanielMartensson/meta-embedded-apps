@@ -19,7 +19,7 @@
 +  // own presentation to about 30 pictures a second on this board. The skin,
 +  // the OSD and the subtitle overlays are still drawn by this renderer into
 +  // the same surface, above the hole Kodi cuts for the window.
-+  if (the film window::IsWindowInUse())
++  if (CDVDVideoCodecFFmpeg::IsWindowInUse())
 +    return;
 +
    // obtain current field, if interlaced
