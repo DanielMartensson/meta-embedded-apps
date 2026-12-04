@@ -4,7 +4,7 @@
  #include "VideoShaders/YUV2RGBShaderGLES.h"
  #include "application/Application.h"
  #include "cores/IPlayer.h"
-+#include "cores/VideoPlayer/DVDCodecs/Video/CDVDVideoCodecFFmpeg.h"
++#include "cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h"
  #include "guilib/Texture.h"
  #include "rendering/MatrixGL.h"
  #include "rendering/gles/RenderSystemGLES.h"
