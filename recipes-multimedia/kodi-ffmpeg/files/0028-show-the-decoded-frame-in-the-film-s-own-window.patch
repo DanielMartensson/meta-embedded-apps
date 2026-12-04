@@ -141,12 +141,12 @@
 +    m_videoSubsurface.set_position(0, 0);
 +    if (m_videoSurface.can_set_buffer_scale())
 +      m_videoSurface.set_buffer_scale(m_scale);
-+    CLog::LogF(LOGDEBUG, "the film window: the video window is a sub-surface of Kodi's own, {}",
++    CLog::LogF(LOGDEBUG, "CDVDVideoCodecFFmpeg: the video window is a sub-surface of Kodi's own, {}",
 +               VideoTestSubsurfaceAbove() ? "above Kodi's content" : "below Kodi's content");
 +  }
 +  else
 +  {
-+    CLog::Log(LOGWARNING, "the film window: no wl_subcompositor, the video window cannot be shown");
++    CLog::Log(LOGWARNING, "CDVDVideoCodecFFmpeg: no wl_subcompositor, the video window cannot be shown");
 +  }
 +
    m_windowDecorator = std::make_unique<CWindowDecorator>(*this, *m_connection, m_surface);
@@ -390,7 +390,7 @@
 +  // module, and Kodi's window system asks for it once at startup
 +  if (!m_shm || !m_videoSurface)
 +  {
-+    CLog::Log(LOGWARNING, "the film window: the compositor has no shared memory here, Kodi draws the picture");
++    CLog::Log(LOGWARNING, "CDVDVideoCodecFFmpeg: the compositor has no shared memory here, Kodi draws the picture");
 +    return false;
 +  }
 +
@@ -436,7 +436,7 @@
 +    // making a frame sits on which of the two orders this is
 +    m_videoFormatLogged = true;
 +    CLog::LogF(LOGINFO,
-+               "the film window: the video window's pixels go in as {}, the compositor advertises {} shared memory "
++               "CDVDVideoCodecFFmpeg: the video window's pixels go in as {}, the compositor advertises {} shared memory "
 +               "formats{}",
 +               nv21 ? "the decoder's own nv21" : "converted red-green-blue", m_shmFormats,
 +               m_shmHasNv21 ? ", nv21 among them" : ", nv21 not among them");
@@ -501,7 +501,7 @@
 +    const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
 +    if (!runtimeDir)
 +    {
-+      CLog::Log(LOGERROR, "the film window: no XDG_RUNTIME_DIR, no video window");
++      CLog::Log(LOGERROR, "CDVDVideoCodecFFmpeg: no XDG_RUNTIME_DIR, no video window");
 +      return false;
 +    }
 +    const std::string directory = std::string(runtimeDir) + "/wayland";
@@ -512,13 +512,13 @@
 +    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
 +    if (fd < 0)
 +    {
-+      CLog::Log(LOGERROR, "the film window: the video window's shared memory file could not be made ({})", path);
++      CLog::Log(LOGERROR, "CDVDVideoCodecFFmpeg: the video window's shared memory file could not be made ({})", path);
 +      return false;
 +    }
 +    if (ftruncate(fd, static_cast<off_t>(bytes)) != 0)
 +    {
 +      ::close(fd);
-+      CLog::Log(LOGERROR, "the film window: the video window's shared memory file is too small for a frame ({} bytes)",
++      CLog::Log(LOGERROR, "CDVDVideoCodecFFmpeg: the video window's shared memory file is too small for a frame ({} bytes)",
 +                bytes);
 +      return false;
 +    }
@@ -526,7 +526,7 @@
 +    if (mapping == MAP_FAILED)
 +    {
 +      ::close(fd);
-+      CLog::Log(LOGERROR, "the film window: the video window's frame could not be mapped ({} bytes)", bytes);
++      CLog::Log(LOGERROR, "CDVDVideoCodecFFmpeg: the video window's frame could not be mapped ({} bytes)", bytes);
 +      return false;
 +    }
 +    m_videoFds[slot] = fd;
@@ -537,7 +537,7 @@
 +    ::unlink(path.c_str());
 +    if (!m_videoPools[slot])
 +    {
-+      CLog::Log(LOGWARNING, "the film window: the compositor took no shared memory pool for the video window");
++      CLog::Log(LOGWARNING, "CDVDVideoCodecFFmpeg: the compositor took no shared memory pool for the video window");
 +      ReleaseVideoPool(slot);
 +      return false;
 +    }
@@ -552,7 +552,7 @@
 +    if (!m_videoBuffers[slot])
 +    {
 +      CLog::LogF(LOGWARNING,
-+                 "the film window: the compositor took no {} buffer for the video window, it advertises {} formats",
++                 "CDVDVideoCodecFFmpeg: the compositor took no {} buffer for the video window, it advertises {} formats",
 +                 nv21 ? "nv21" : "xrgb8888", m_shmFormats);
 +      // an advertised order this compositor turned down for a frame this big:
 +      // go back to the converted one rather than try it a frame at a time
@@ -560,7 +560,7 @@
 +      ReleaseVideoPool(slot);
 +      return false;
 +    }
-+    CLog::LogF(LOGDEBUG, "the film window: the video window's slot {} was made for {}x{}, {} bytes per frame",
++    CLog::LogF(LOGDEBUG, "CDVDVideoCodecFFmpeg: the video window's slot {} was made for {}x{}, {} bytes per frame",
 +               slot, frameWidth, frameHeight, bytes);
 +    // the compositor's own words for "this picture is copied, you may write
 +    // over it again", which is what makes a rotation of frames safe
@@ -608,7 +608,7 @@
 +    for (size_t i = 0; i < fast.size(); ++i)
 +      different += (fast[i] != slow[i]) ? 1 : 0;
 +    CLog::LogF(different ? LOGERROR : LOGDEBUG,
-+               "the film window: the vector pass and the plain one differ in {} of {} pixels",
++               "CDVDVideoCodecFFmpeg: the vector pass and the plain one differ in {} of {} pixels",
 +               different, fast.size());
 +  }
 +#endif
@@ -619,7 +619,7 @@
 +  if (!nv21 && std::getenv("KODI_VIDEO_WINDOW_TEST") && !m_videoFormatLogged)
 +    // the flat colour test needs the decoder's own nv21 memory, and this seat
 +    // took the converted path: say so, or it looks like the test ran and failed
-+    CLog::Log(LOGWARNING, "the film window: KODI_VIDEO_WINDOW_TEST cannot run, this seat has no nv21 shared memory");
++    CLog::Log(LOGWARNING, "CDVDVideoCodecFFmpeg: KODI_VIDEO_WINDOW_TEST cannot run, this seat has no nv21 shared memory");
 +  if (testFill)
 +  {
 +    // a flat colour straight into the compositor's memory, no picture at all:
@@ -635,7 +635,7 @@
 +      chromaOut[i + 1] = testV;
 +    }
 +    if (!m_videoFrames)
-+      CLog::Log(LOGWARNING, "the film window: KODI_VIDEO_WINDOW_TEST fills the window with {}",
++      CLog::Log(LOGWARNING, "CDVDVideoCodecFFmpeg: KODI_VIDEO_WINDOW_TEST fills the window with {}",
 +                std::string(std::getenv("KODI_VIDEO_WINDOW_TEST")));
 +  }
 +  else if (nv21)
@@ -666,7 +666,7 @@
 +  {
 +    m_videoWindowShown = true;
 +    SetVideoHole(offsetX, offsetY, drawWidth, drawHeight);
-+    CLog::LogF(LOGDEBUG, "the film window: the video window shows {}x{} inside {}x{}, Kodi's own hole is {}x{}+{}+{}, the "
++    CLog::LogF(LOGDEBUG, "CDVDVideoCodecFFmpeg: the video window shows {}x{} inside {}x{}, Kodi's own hole is {}x{}+{}+{}, the "
 +               "stream's primaries say {}",
 +               width, height, frameWidth, frameHeight, drawWidth, drawHeight, offsetX, offsetY,
 +               primaries ? primaries : "nothing");
@@ -879,7 +879,7 @@
 +
 +  m_videoWindowShown = false;
 +  SetVideoHole(0, 0, 0, 0);
-+  CLog::Log(LOGDEBUG, "the film window: the video window is hidden again, Kodi's surface is opaque as a whole");
++  CLog::Log(LOGDEBUG, "CDVDVideoCodecFFmpeg: the video window is hidden again, Kodi's surface is opaque as a whole");
 +}
 +
 +CRect CWinSystemWayland::FitVideoWindow(int width, int height) const
@@ -929,7 +929,7 @@
 +  {
 +    m_videoWindowShown = true;
 +    CLog::Log(LOGDEBUG,
-+              "the film window: the video window is open again at {}x{} of Kodi's surface, the sink's "
++              "CDVDVideoCodecFFmpeg: the video window is open again at {}x{} of Kodi's surface, the sink's "
 +              "frame shows through the hole Kodi cut",
 +              static_cast<int>(hole.Width()),
 +              static_cast<int>(hole.Height()));
