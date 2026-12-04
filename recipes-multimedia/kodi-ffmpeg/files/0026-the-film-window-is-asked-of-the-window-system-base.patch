@@ -1,0 +1,23 @@
+--- a/xbmc/windowing/WinSystem.h
++++ b/xbmc/windowing/WinSystem.h
+@@ -76,6 +76,20 @@
+   virtual void NotifyAppFocusChange(bool bGaining) {}
+   virtual void NotifyAppActiveChange(bool bActivated) {}
+   virtual void ShowOSMouse(bool show) {}
++
++  // The film window: a surface of this window, hung under its own pixels,
++  // that carries a decoded picture without crossing this system's texture
++  // upload or shader draw. The defaults keep every other platform exactly
++  // as it was; only the wayland window system answers. See CWinSystemWayland.
++  virtual void ShowVideoWindow(int width, int height) { (void)width; (void)height; }
++  virtual bool ShowVideoFrame(const uint8_t* luma, const uint8_t* chroma, int strideLuma,
++                              int strideChroma, int width, int height, const char* primaries)
++  {
++    (void)luma; (void)chroma; (void)strideLuma; (void)strideChroma;
++    (void)width; (void)height; (void)primaries;
++    return false;
++  }
++  virtual void HideVideoWindow() {}
+   virtual bool HasCursor(){ return true; }
+   //some platforms have api for gesture inertial scrolling - default to false and use the InertialScrollingHandler
+   virtual bool HasInertialGestures(){ return false; }
