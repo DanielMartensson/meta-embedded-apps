@@ -1,0 +1,16 @@
+--- a/xbmc/cores/VideoPlayer/VideoPlayer.cpp
++++ b/xbmc/cores/VideoPlayer/VideoPlayer.cpp
+@@ -1980,7 +1980,12 @@
+       // care for live streams
+       else if (m_pInputStream->IsRealtime())
+       {
+-        if (m_CurrentAudio.id >= 0)
++        // Upstream Kodi 22 made the same change: with the audio stream handed straight
++        // to the sink the queue level carries no information (the packets are small and
++        // drain at once, so GetLevel() sits near 0), the -5% adjust latches on for a
++        // live channel and the restore threshold is never reached. IsPassthrough() is
++        // already part of 21.3, a couple of functions below in this file.
++        if (m_CurrentAudio.id >= 0 && !IsPassthrough())
+         {
+           double adjust = -1.0; // a unique value
+           if (m_clock.GetSpeedAdjust() >= 0 && m_VideoPlayerAudio->GetLevel() < 5)
