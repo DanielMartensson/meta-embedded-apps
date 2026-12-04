@@ -1,6 +1,14 @@
 --- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
 +++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
-@@ -317,6 +317,22 @@
+@@ -23,6 +23,7 @@
+ #include "utils/StringUtils.h"
+ #include "utils/XTimeUtils.h"
+ #include "utils/log.h"
++#include "windowing/WinSystem.h"
+ 
+ #include <memory>
+ #include <mutex>
+@@ -317,6 +318,22 @@
  {
    Dispose();
  }
@@ -23,7 +31,7 @@
  
  bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options)
  {
-@@ -916,6 +932,48 @@
+@@ -916,6 +933,48 @@
    buffer->SetRef(m_pFrame);
    pVideoPicture->videoBuffer = buffer;
  
@@ -72,7 +80,7 @@
    if (m_processInfo.GetVideoSettings().m_PostProcess)
    {
      m_postProc.SetType(CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_videoPPFFmpegPostProc, false);
-@@ -944,6 +1002,16 @@
+@@ -944,6 +1003,16 @@
    m_filters = "";
    FilterClose();
    m_dropCtrl.Reset(false);
