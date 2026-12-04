@@ -1,0 +1,1054 @@
+--- a/xbmc/windowing/wayland/WinSystemWayland.cpp
++++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
+@@ -46,10 +46,30 @@
+ #include "platform/linux/TimeUtils.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <limits>
+ #include <memory>
+ #include <mutex>
+ #include <numeric>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++// Writing a picture into the compositor's shared memory goes eight pixels an
++// instruction on a board that has vector instructions, and the plain loop stays
++// in the file for the ones that do not.
++#ifdef __ARM_NEON
++#include <arm_neon.h>
++#endif
++
++// A frame that goes to the compositor through its shared memory object travels
++// as a file the compositor mmaps, so the video window of the film window
++// needs the posix calls that make one here.
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <sys/types.h>
++#include <unistd.h>
+ 
+ using namespace KODI::WINDOWING;
+ using namespace KODI::WINDOWING::WAYLAND;
+@@ -167,6 +187,7 @@
+   m_registry = std::make_unique<CRegistry>(*m_connection);
+ 
+   m_registry->RequestSingleton(m_compositor, 1, 4);
++  m_registry->RequestSingleton(m_subcompositor, 1, 1, false);
+   m_registry->RequestSingleton(m_shm, 1, 1);
+   m_registry->RequestSingleton(m_presentation, 1, 1, false);
+   // version 2 adds done() -> required
+@@ -184,6 +205,20 @@
+     };
+   }
+ 
++  if (m_shm)
++  {
++    // the formats the compositor is willing to share memory in, one event each.
++    // nv21 is worth asking for by name: it is the order the video decoder's own
++    // planes are in, and taking it means a frame of the video window is copied
++    // instead of converted.
++    m_shm.on_format() = [this](wayland::shm_format format)
++    {
++      ++m_shmFormats;
++      if (format == wayland::shm_format::nv21)
++        m_shmHasNv21 = true;
++    };
++  }
++
+   // Do another roundtrip to get initial wl_output information
+   m_connection->GetDisplay().roundtrip();
+   if (m_outputs.empty())
+@@ -235,6 +270,48 @@
+   return CWinSystemBase::DestroyWindowSystem();
+ }
+ 
++// Test hooks for proving what the compositor does with the video window. Both
++// read their environment once, and both are off unless a name is given: a seat
++// that shows nothing where a picture should be needs to say which of the two
++// reasons it has, the window not being composited at all or a parent painted
++// over it, and a flat colour the compositor can be asked to hold is the
++// shortest way of telling them apart.
++static bool VideoTestNv21Color(uint8_t& luma, uint8_t& u, uint8_t& v)
++{
++  // studio-range values for the five colours worth asking for
++  static const struct TestColor
++  {
++    const char* name;
++    uint8_t y;
++    uint8_t u;
++    uint8_t v;
++  } colors[] = {
++      {"black", 16, 128, 128}, {"white", 235, 128, 128},
++      {"red", 81, 90, 240},   {"green", 145, 54, 46},
++      {"blue", 41, 240, 110},
++  };
++  const char* want = std::getenv("KODI_VIDEO_WINDOW_TEST");
++  if (!want)
++    return false;
++  for (const TestColor& color : colors)
++  {
++    if (std::string(want) == color.name)
++    {
++      luma = color.y;
++      u = color.u;
++      v = color.v;
++      return true;
++    }
++  }
++  return false;
++}
++
++static bool VideoTestSubsurfaceAbove()
++{
++  static const bool above = (std::getenv("KODI_VIDEO_WINDOW_ABOVE") != nullptr);
++  return above;
++}
++
+ bool CWinSystemWayland::CreateNewWindow(const std::string& name,
+                                         bool fullScreen,
+                                         RESOLUTION_INFO& res)
+@@ -242,6 +319,11 @@
+   CLog::LogF(LOGINFO, "Starting {} size {}x{}", fullScreen ? "full screen" : "windowed", res.iWidth,
+              res.iHeight);
+ 
++  // The video window of the film window. It stays invisible until the
++  // codec commits a frame into it, which is why nothing here has to be undone
++  // when a stream ends.
++  m_videoSurface = m_compositor.create_surface();
++
+   m_surface = m_compositor.create_surface();
+   m_surface.on_enter() = [this](const wayland::output_t& wloutput) {
+     if (auto output = FindOutputByWaylandOutput(wloutput))
+@@ -276,6 +358,30 @@
+     }
+   };
+ 
++  // Give the video surface the role that makes it part of Kodi's own window.
++  // A plain surface has no shell role, and a desktop-shell compositor has no
++  // place to put one; as a sub-surface it is drawn with this window, below
++  // Kodi's content and clipped to it, and can still commit its frames on its
++  // own (desync) so the video keeps its own pace.
++  if (m_subcompositor)
++  {
++    m_videoSubsurface = m_subcompositor.get_subsurface(m_videoSurface, m_surface);
++    if (VideoTestSubsurfaceAbove())
++      m_videoSubsurface.place_above(m_surface);
++    else
++      m_videoSubsurface.place_below(m_surface);
++    m_videoSubsurface.set_desync();
++    m_videoSubsurface.set_position(0, 0);
++    if (m_videoSurface.can_set_buffer_scale())
++      m_videoSurface.set_buffer_scale(m_scale);
++    CLog::LogF(LOGDEBUG, "the film window: the video window is a sub-surface of Kodi's own, {}",
++               VideoTestSubsurfaceAbove() ? "above Kodi's content" : "below Kodi's content");
++  }
++  else
++  {
++    CLog::Log(LOGWARNING, "the film window: no wl_subcompositor, the video window cannot be shown");
++  }
++
+   m_windowDecorator = std::make_unique<CWindowDecorator>(*this, *m_connection, m_surface);
+ 
+   m_seatInputProcessing = std::make_unique<CSeatInputProcessing>(m_surface, *this);
+@@ -391,8 +497,14 @@
+   CWinEventsWayland::SetDisplay(nullptr);
+ 
+   m_shellSurface.reset();
++  // the sub-surface role must go before either surface it connects does
++  m_videoSubsurface = wayland::subsurface_t();
+   // waylandpp automatically calls wl_surface_destroy when the last reference is removed
+   m_surface = wayland::surface_t();
++  for (int slot = 0; slot < VIDEO_WINDOW_BUFFERS; ++slot)
++    ReleaseVideoPool(slot);
++  m_videoSurface = wayland::surface_t();
++  m_videoWindowShown = false;
+   m_windowDecorator.reset();
+   m_seats.clear();
+   m_lastSetOutput.proxy_release();
+@@ -659,14 +771,806 @@
+ 
+ void CWinSystemWayland::ApplyOpaqueRegion()
+ {
+-  // Mark everything opaque so the compositor can render it faster
+-  CLog::LogF(LOGDEBUG, "Setting opaque region size {}x{}", m_surfaceSize.Width(),
+-             m_surfaceSize.Height());
++  // Mark everything opaque so the compositor can render it faster. While the
++  // gstreamer codec shows a frame in its video window, the rectangle the video
++  // is drawn in is cut out of that region instead: Kodi clears its own surface
++  // with alpha 0 there, the window underneath shows through, and the rest of
++  // the surface keeps the faster opaque treatment.
++  const int holeX = m_holeX.load();
++  const int holeY = m_holeY.load();
++  const int holeWidth = m_holeWidth.load();
++  const int holeHeight = m_holeHeight.load();
++
+   wayland::region_t opaqueRegion{m_compositor.create_region()};
+   opaqueRegion.add(0, 0, m_surfaceSize.Width(), m_surfaceSize.Height());
++  if (holeWidth > 0 && holeHeight > 0)
++  {
++    opaqueRegion.subtract(holeX, holeY, holeWidth, holeHeight);
++    CLog::LogF(LOGDEBUG, "Setting opaque region size {}x{} minus the video hole {}x{}+{}+{}",
++               m_surfaceSize.Width(), m_surfaceSize.Height(), holeWidth, holeHeight, holeX, holeY);
++  }
++  else
++  {
++    CLog::LogF(LOGDEBUG, "Setting opaque region size {}x{}", m_surfaceSize.Width(),
++               m_surfaceSize.Height());
++  }
+   m_surface.set_opaque_region(opaqueRegion);
+ }
+ 
++// ---------------------------------------------------------------------------
++// The video window of the film video window
++//
++// This window is the whole point of the path: a frame that is drawn by Kodi
++// crosses four boundaries on its way to the compositor - a texture upload,
++// Kodi's own shader draw, Kodi's full screen RGBA surface and the compositor
++// composite - and it is those, not the decoder, that hold Kodi's own playback
++// at about 30 pictures a second. A frame that goes into a window of its own
++// crosses one of them: Kodi's is the window on top, and it only has to keep
++// its skin and its subtitles there.
++//
++// The compositor only accepts frames it can share through its shared memory
++// object, which is 32 bit, so the NV21 the decoder hands over is converted
++// here, into the letterboxed full screen picture, in one pass. That costs one
++// memcpy-sized pass, and the two boundaries Kodi cannot avoid on its own path
++// are still gone.
++// ---------------------------------------------------------------------------
++
++#ifdef __ARM_NEON
++static int ConvertRowNeon(uint32_t* out, const uint8_t* lumaRow, const uint8_t* chromaRow, int count)
++{
++  // the same row again with this board's vector instructions, eight pixels an
++  // iteration. The matrix is the one the plain pass uses, so the two agree byte
++  // for byte: 1192 is 1.1639 of the luma, 1633 is 1.5943 v, -655 is -0.6392 v,
++  // -362 is -0.3536 u, 1848 is 1.8041 u, all of them 1024 times, and the studio
++  // range's luma offset rides in as 16 * 1192. Nothing is clamped by hand: the
++  // saturating narrow does what the plain pass's three compares do, nil below
++  // nil and 255 above a byte.
++  const int32x4_t yBias = vdupq_n_s32(16 * 1192);
++  const uint32x4_t opaque = vdupq_n_u32(0xff000000u);
++  const int16x4_t lumaScale = vdup_n_s16(1192);
++  const int16x4_t redScale = vdup_n_s16(1633);
++  const int16x4_t greenVScale = vdup_n_s16(-655);
++  const int16x4_t greenUScale = vdup_n_s16(-362);
++  const int16x4_t blueScale = vdup_n_s16(1848);
++
++  int x = 0;
++  for (; x + 8 <= count; x += 8)
++  {
++    // eight bytes of luma, and the four chroma pairs under them. The
++    // deinterleaving load reads eight pairs, which is eight bytes more than these
++    // eight pixels need, and the picture's buffer keeps two rows of slack after
++    // the chroma plane, so the reading stays inside what the decoder wrote.
++    const uint8x8_t luma = vld1_u8(lumaRow + x);
++    const uint8x8x2_t pair = vld2_u8(chromaRow + x);
++    const uint16x8_t luma16 = vmovl_u8(luma);
++
++    // the low half of the widened luma is the first four pixels, the high half
++    // the last four, which is how the four lanes of every term below line up
++    const int32x4_t yLo = vsubq_s32(
++        vmull_s16(vreinterpret_s16_u16(vget_low_u16(luma16)), lumaScale), yBias);
++    const int32x4_t yHi = vsubq_s32(
++        vmull_s16(vreinterpret_s16_u16(vget_high_u16(luma16)), lumaScale), yBias);
++
++    const uint16x4_t u4 = vget_low_u16(vmovl_u8(pair.val[0]));
++    const uint16x4_t v4 = vget_low_u16(vmovl_u8(pair.val[1]));
++
++    // a chroma pair stands under two pixels, so the four pairs of these eight
++    // have to be spread over four lanes each: zipping a vector with itself
++    // writes u0,u0,u1,u1 in one half and u2,u2,u3,u3 in the other, which is
++    // exactly the order the pixels want them in
++    const uint16x4x2_t uSpread = vzip_u16(u4, u4);
++    const uint16x4x2_t vSpread = vzip_u16(v4, v4);
++
++    const int16x4_t uLo = vreinterpret_s16_u16(uSpread.val[0]);
++    const int16x4_t uHi = vreinterpret_s16_u16(uSpread.val[1]);
++    const int16x4_t vLo = vreinterpret_s16_u16(vSpread.val[0]);
++    const int16x4_t vHi = vreinterpret_s16_u16(vSpread.val[1]);
++
++    // one channel, four lanes, eight pixels an iteration: the two halves of a
++    // channel are narrowed together into one vector of eight bytes
++    const uint8x8_t red8 = vqmovun_s16(vcombine_s16(
++        vshrn_n_s32(vaddq_s32(yLo, vmull_s16(vLo, redScale)), 10),
++        vshrn_n_s32(vaddq_s32(yHi, vmull_s16(vHi, redScale)), 10)));
++    const uint8x8_t green8 = vqmovun_s16(vcombine_s16(
++        vshrn_n_s32(vaddq_s32(vaddq_s32(yLo, vmull_s16(vLo, greenVScale)),
++                              vmull_s16(uLo, greenUScale)), 10),
++        vshrn_n_s32(vaddq_s32(vaddq_s32(yHi, vmull_s16(vHi, greenVScale)),
++                              vmull_s16(uHi, greenUScale)), 10)));
++    const uint8x8_t blue8 = vqmovun_s16(vcombine_s16(
++        vshrn_n_s32(vaddq_s32(yLo, vmull_s16(uLo, blueScale)), 10),
++        vshrn_n_s32(vaddq_s32(yHi, vmull_s16(uHi, blueScale)), 10)));
++
++    // the bytes are put back as the 0xff000000 red-green-blue the compositor's
++    // shared memory keeps: green rides under red, blue under green, and the
++    // add is safe because the three never overlap
++    const uint32x4_t redLo = vshlq_n_u32(vmovl_u16(vget_low_u16(vmovl_u8(red8))), 16);
++    const uint32x4_t greenLo = vshlq_n_u32(vmovl_u16(vget_low_u16(vmovl_u8(green8))), 8);
++    const uint32x4_t blueLo = vmovl_u16(vget_low_u16(vmovl_u8(blue8)));
++    const uint32x4_t redHi = vshlq_n_u32(vmovl_u16(vget_high_u16(vmovl_u8(red8))), 16);
++    const uint32x4_t greenHi = vshlq_n_u32(vmovl_u16(vget_high_u16(vmovl_u8(green8))), 8);
++    const uint32x4_t blueHi = vmovl_u16(vget_high_u16(vmovl_u8(blue8)));
++
++    // the three channels never share a bit, so adding them builds the very
++    // value the plain pass assembles with shifts and ors
++    vst1q_u32(out + x, vaddq_u32(vaddq_u32(vaddq_u32(opaque, redLo), greenLo), blueLo));
++    vst1q_u32(out + x + 4, vaddq_u32(vaddq_u32(vaddq_u32(opaque, redHi), greenHi), blueHi));
++  }
++  return x;
++}
++#endif
++
++static const std::array<int, 256>& BuildLut(int coefficient, int offset)
++{
++  // one coefficient of the colour matrix, times 1024, one entry for every byte
++  // the decoder writes. Built once the first time it is asked for: the tables
++  // are not work per frame.
++  static const std::array<int, 256> table = [coefficient, offset]()
++  {
++    std::array<int, 256> values;
++    for (int i = 0; i < 256; ++i)
++      values[i] = (i - offset) * coefficient;
++    return values;
++  }();
++  return table;
++}
++
++static void ConvertRowScalar(uint32_t* out, const uint8_t* lumaRow, const uint8_t* chromaRow, int count,
++                             int sourceWidth)
++{
++  // the plain pass over one row of the picture: a byte of luma and a byte of
++  // chroma each stand for a fixed point term of the matrix, so a pixel costs
++  // three adds, a shift and three clamps, with no multiply and no float anywhere
++  // in it. The chroma is sampled once for every two pixels, because NV21's
++  // chroma is 4:2:0 and that halves the work. A row that has to be scaled takes
++  // its source pixel from the division, and \a sourceWidth is the picture's own
++  // width in both cases.
++  const int* yLut = BuildLut(1192, 16).data();
++  const int* rLut = BuildLut(1633, 128).data();
++  const int* gLut = BuildLut(-655, 128).data();
++  const int* bLut = BuildLut(1848, 128).data();
++  const int* uLut = BuildLut(-362, 128).data();
++
++  int vRed = 0;
++  int vGreen = 0;
++  int uGreen = 0;
++  const bool oneToOne = (count == sourceWidth);
++  for (int x = 0; x < count; ++x)
++  {
++    const int sourceX = oneToOne ? x : static_cast<int>((static_cast<int64_t>(x) * sourceWidth) / count);
++    const int chromaIndex = (sourceX >> 1) * 2;
++    if ((x & 1) == 0 || x == count - 1)
++    {
++      // the two pixels of a chroma pair keep their own luma and share this
++      uGreen = uLut[chromaRow[chromaIndex]];
++      vRed = rLut[chromaRow[chromaIndex + 1]];
++      vGreen = gLut[chromaRow[chromaIndex + 1]];
++    }
++    const int y19 = yLut[lumaRow[sourceX]];
++
++    const int red = y19 + vRed;
++    const int green = y19 + vGreen + uGreen;
++    const int blue = y19 + bLut[chromaRow[chromaIndex]];
++
++    const uint8_t redByte = static_cast<uint8_t>(red < 0 ? 0 : (red > 261120 ? 255 : red >> 10));
++    const uint8_t greenByte = static_cast<uint8_t>(green < 0 ? 0 : (green > 261120 ? 255 : green >> 10));
++    const uint8_t blueByte = static_cast<uint8_t>(blue < 0 ? 0 : (blue > 261120 ? 255 : blue >> 10));
++    out[x] = 0xff000000u | (static_cast<uint32_t>(redByte) << 16) |
++             (static_cast<uint32_t>(greenByte) << 8) | static_cast<uint32_t>(blueByte);
++  }
++}
++
++bool CWinSystemWayland::ShowVideoFrame(const uint8_t* luma, const uint8_t* chroma, int strideLuma,
++                                       int strideChroma, int width, int height, const char* primaries)
++{
++  // the decoder's own planes: the window system turns the luma and chroma into
++  // red-green-blue itself, two million pixels at a time
++  return WriteVideoFrame(luma, chroma, strideLuma, strideChroma, width, height, nullptr, 0, primaries);
++}
++
++bool CWinSystemWayland::ShowVideoPacked(const uint8_t* rgba, int stride, int width, int height)
++{
++  // a frame the pipeline already made into red-green-blue bytes, which is the
++  // order this shared memory keeps them in: nothing is left to do but copy
++  return WriteVideoFrame(nullptr, nullptr, 0, 0, width, height, rgba, stride, nullptr);
++}
++
++bool CWinSystemWayland::WriteVideoFrame(const uint8_t* luma, const uint8_t* chroma, int strideLuma,
++                                        int strideChroma, int width, int height,
++                                        const uint8_t* packed, int packedStride, const char* primaries)
++{
++  const int frameWidth = m_surfaceSize.Width();
++  const int frameHeight = m_surfaceSize.Height();
++  const bool fromPlanes = (luma != nullptr && chroma != nullptr);
++  if (frameWidth <= 0 || frameHeight <= 0 || width <= 0 || height <= 0 || (!fromPlanes && !packed))
++    return false;
++  // the compositor only hands out shared memory if it was built with that
++  // module, and Kodi's window system asks for it once at startup
++  if (!m_shm || !m_videoSurface)
++  {
++    CLog::Log(LOGWARNING, "the film window: the compositor has no shared memory here, Kodi draws the picture");
++    return false;
++  }
++
++  // the picture keeps its aspect inside the window and the bars are painted
++  // black here: the window covers the whole of Kodi's surface, and it is that
++  // whole surface the letterboxed picture is made for.
++  int drawWidth = 0;
++  int drawHeight = 0;
++  if (static_cast<int64_t>(width) * frameHeight >= static_cast<int64_t>(height) * frameWidth)
++  {
++    // as wide as or wider than the window: the width is what fits
++    drawWidth = frameWidth;
++    drawHeight = static_cast<int>((static_cast<int64_t>(frameWidth) * height) / width);
++  }
++  else
++  {
++    // taller against the window: the height is what fits
++    drawHeight = frameHeight;
++    drawWidth = static_cast<int>((static_cast<int64_t>(frameHeight) * width) / height);
++  }
++  if (drawWidth < 1)
++    drawWidth = 1;
++  if (drawHeight < 1)
++    drawHeight = 1;
++  const int offsetX = (frameWidth - drawWidth) / 2;
++  const int offsetY = (frameHeight - drawHeight) / 2;
++
++  // the decoder's planes and this shared memory are the same thing when the
++  // compositor takes nv21 and the picture is shown at its own size, one pixel
++  // of the picture for one pixel of the window, centred and unscaled. Then a
++  // frame is three halves bytes per pixel copied, not two million pixels
++  // converted: the colour work this window system does for every frame is
++  // work the panel's own gpu would rather do once, on its own side.
++  const bool nv21 = m_shmHasNv21 && fromPlanes && offsetX == 0 && offsetY == 0 &&
++                    width == frameWidth && height == frameHeight &&
++                    drawWidth == frameWidth && drawHeight == frameHeight;
++  const size_t bytes = nv21 ? static_cast<size_t>(frameWidth) * frameHeight * 3 / 2
++                           : static_cast<size_t>(frameWidth) * frameHeight * 4;
++
++  if (!m_videoFormatLogged)
++  {
++    // worth one line per run: the whole difference between copying a frame and
++    // making a frame sits on which of the two orders this is
++    m_videoFormatLogged = true;
++    CLog::LogF(LOGINFO,
++               "the film window: the video window's pixels go in as {}, the compositor advertises {} shared memory "
++               "formats{}",
++               nv21 ? "the decoder's own nv21" : "converted red-green-blue", m_shmFormats,
++               m_shmHasNv21 ? ", nv21 among them" : ", nv21 not among them");
++  }
++
++  // the frame goes into the compositor's own shared memory. There is one pool
++  // per frame in the rotation and exactly one buffer in each of them, made
++  // the first time that slot is used and kept for every frame after it: this
++  // protocol has no way to free a buffer, so a buffer made per frame is a
++  // picture the compositor has to take up and blend for every frame the
++  // player ever showed, and the compositor becomes the pacer. A slot may be
++  // written again once the compositor says through the buffer's release event
++  // that it no longer needs it; until it says so for any of them, the oldest
++  // slot is used anyway, which costs one partly written frame at most.
++  int slot = -1;
++  for (int ahead = 1; ahead <= VIDEO_WINDOW_BUFFERS; ++ahead)
++  {
++    const int candidate = (m_videoSlot + ahead) % VIDEO_WINDOW_BUFFERS;
++    if (m_videoBytes[candidate] == bytes && m_videoPools[candidate] && m_videoReleased[candidate])
++    {
++      slot = candidate;
++      break;
++    }
++  }
++  if (slot < 0)
++  {
++    // none is free yet: a slot that has never carried a picture is made next,
++    // so the rotation fills up before it starts writing over anything
++    for (int ahead = 1; ahead <= VIDEO_WINDOW_BUFFERS; ++ahead)
++    {
++      const int candidate = (m_videoSlot + ahead) % VIDEO_WINDOW_BUFFERS;
++      if (!m_videoPools[candidate])
++      {
++        slot = candidate;
++        break;
++      }
++    }
++  }
++  if (slot < 0)
++  {
++    // every slot is still in the compositor's hands: the oldest is written
++    // anyway rather than dropping the frame, which costs one partly copied
++    // picture at worst
++    slot = (m_videoSlot + 1) % VIDEO_WINDOW_BUFFERS;
++    for (int behind = 0; behind < VIDEO_WINDOW_BUFFERS; ++behind)
++    {
++      const int candidate = (m_videoSlot + behind) % VIDEO_WINDOW_BUFFERS;
++      if (m_videoBytes[candidate] == bytes && m_videoPools[candidate])
++      {
++        slot = candidate;
++        break;
++      }
++    }
++  }
++  if (m_videoBytes[slot] != bytes || !m_videoPools[slot])
++  {
++    ReleaseVideoPool(slot);
++
++    // The compositor's shared memory needs a file to mmap, and it only accepts
++    // one under the wayland run directory. It may be unlinked as soon as the
++    // pool was made: the compositor keeps its own mapping of the descriptor.
++    const char* runtimeDir = std::getenv("XDG_RUNTIME_DIR");
++    if (!runtimeDir)
++    {
++      CLog::Log(LOGERROR, "the film window: no XDG_RUNTIME_DIR, no video window");
++      return false;
++    }
++    const std::string directory = std::string(runtimeDir) + "/wayland";
++    ::mkdir(directory.c_str(), 0700);
++    const std::string path =
++        directory + "/kodi-video-" + std::to_string(getpid()) + "-" + std::to_string(slot);
++
++    const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
++    if (fd < 0)
++    {
++      CLog::Log(LOGERROR, "the film window: the video window's shared memory file could not be made ({})", path);
++      return false;
++    }
++    if (ftruncate(fd, static_cast<off_t>(bytes)) != 0)
++    {
++      ::close(fd);
++      CLog::Log(LOGERROR, "the film window: the video window's shared memory file is too small for a frame ({} bytes)",
++                bytes);
++      return false;
++    }
++    void* mapping = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++    if (mapping == MAP_FAILED)
++    {
++      ::close(fd);
++      CLog::Log(LOGERROR, "the film window: the video window's frame could not be mapped ({} bytes)", bytes);
++      return false;
++    }
++    m_videoFds[slot] = fd;
++    m_videoMaps[slot] = mapping;
++    m_videoBytes[slot] = bytes;
++
++    m_videoPools[slot] = m_shm.create_pool(fd, static_cast<int32_t>(bytes));
++    ::unlink(path.c_str());
++    if (!m_videoPools[slot])
++    {
++      CLog::Log(LOGWARNING, "the film window: the compositor took no shared memory pool for the video window");
++      ReleaseVideoPool(slot);
++      return false;
++    }
++
++    // the stride is a row of the picture in bytes, which for nv21 is the luma
++    // row: the chroma plane under it has half the rows, pairs where the luma
++    // had singles, so its rows are as wide as the luma's are.
++    m_videoBuffers[slot] =
++        nv21 ? m_videoPools[slot].create_buffer(0, frameWidth, frameHeight, frameWidth, wayland::shm_format::nv21)
++             : m_videoPools[slot].create_buffer(0, frameWidth, frameHeight, frameWidth * 4,
++                                               wayland::shm_format::xrgb8888);
++    if (!m_videoBuffers[slot])
++    {
++      CLog::LogF(LOGWARNING,
++                 "the film window: the compositor took no {} buffer for the video window, it advertises {} formats",
++                 nv21 ? "nv21" : "xrgb8888", m_shmFormats);
++      // an advertised order this compositor turned down for a frame this big:
++      // go back to the converted one rather than try it a frame at a time
++      m_shmHasNv21 = false;
++      ReleaseVideoPool(slot);
++      return false;
++    }
++    CLog::LogF(LOGDEBUG, "the film window: the video window's slot {} was made for {}x{}, {} bytes per frame",
++               slot, frameWidth, frameHeight, bytes);
++    // the compositor's own words for "this picture is copied, you may write
++    // over it again", which is what makes a rotation of frames safe
++    m_videoBuffers[slot].on_release() = [this, slot]() { m_videoReleased[slot] = true; };
++  }
++  m_videoSlot = slot;
++
++  // the picture's own pixels start here inside the compositor's memory
++  uint32_t* out = reinterpret_cast<uint32_t*>(m_videoMaps[slot]);
++
++  // one of the two ways a picture gets into that memory: converted from the
++  // decoder's planes, or copied out of a frame the pipeline packed already.
++  // The time it takes is worth its own number: it is two million pixels or one
++  // copy of them, and the two are a hundred times apart.
++
++#ifdef __ARM_NEON
++  if (m_videoCheck && !packed && drawWidth >= 128 && drawHeight >= 64)
++  {
++    // One corner of one frame is converted twice, once by the vector pass and
++    // once by the plain loop, into scratch of a row's length. A difference of
++    // a single byte would be a colour the panel gets wrong forever, and this
++    // is the only time in a run the two passes are ever compared. Both read
++    // the row one for one, which is the only case the vector pass runs on:
++    // the plain loop's scaled sampling is a mapping of its own and has nothing
++    // to do with the vector one. It is done even when the shared memory took
++    // the decoder's own nv21 and nothing was converted this frame: the converted
++    // path is the one this build falls back to on a compositor without nv21,
++    // and a colour wrong in it would go unnoticed until such a seat showed up.
++    m_videoCheck = false;
++    constexpr int checkWidth = 128;
++    constexpr int checkRows = 64;
++    std::vector<uint32_t> fast(static_cast<size_t>(checkWidth) * checkRows);
++    std::vector<uint32_t> slow(static_cast<size_t>(checkWidth) * checkRows);
++    for (int y = 0; y < checkRows; ++y)
++    {
++      const uint8_t* lumaRow = luma + static_cast<size_t>(y + offsetY) * strideLuma;
++      const uint8_t* chromaRow = chroma + static_cast<size_t>((y + offsetY) >> 1) * strideChroma;
++      const size_t line = static_cast<size_t>(y) * checkWidth;
++      const int done = ConvertRowNeon(fast.data() + line, lumaRow + offsetX, chromaRow + offsetX, checkWidth);
++      ConvertRowScalar(fast.data() + line + done, lumaRow + offsetX + done, chromaRow + offsetX + done,
++                       checkWidth - done, checkWidth - done);
++      ConvertRowScalar(slow.data() + line, lumaRow + offsetX, chromaRow + offsetX, checkWidth, checkWidth);
++    }
++    size_t different = 0;
++    for (size_t i = 0; i < fast.size(); ++i)
++      different += (fast[i] != slow[i]) ? 1 : 0;
++    CLog::LogF(different ? LOGERROR : LOGDEBUG,
++               "the film window: the vector pass and the plain one differ in {} of {} pixels",
++               different, fast.size());
++  }
++#endif
++
++  const auto writeStart = std::chrono::steady_clock::now();
++  uint8_t testY = 0, testU = 0, testV = 0;
++  const bool testFill = nv21 && VideoTestNv21Color(testY, testU, testV);
++  if (!nv21 && std::getenv("KODI_VIDEO_WINDOW_TEST") && !m_videoFormatLogged)
++    // the flat colour test needs the decoder's own nv21 memory, and this seat
++    // took the converted path: say so, or it looks like the test ran and failed
++    CLog::Log(LOGWARNING, "the film window: KODI_VIDEO_WINDOW_TEST cannot run, this seat has no nv21 shared memory");
++  if (testFill)
++  {
++    // a flat colour straight into the compositor's memory, no picture at all:
++    // if this colour reaches the panel the window is composited and only the
++    // parent's own paint hides it, and if it does not the window is not
++    // composited whatever else is right
++    uint8_t* painted = static_cast<uint8_t*>(m_videoMaps[slot]);
++    std::fill_n(painted, static_cast<size_t>(frameWidth) * frameHeight, testY);
++    uint8_t* chromaOut = painted + static_cast<size_t>(frameWidth) * frameHeight;
++    for (size_t i = 0; i < static_cast<size_t>(frameWidth) * (frameHeight / 2); i += 2)
++    {
++      chromaOut[i] = testU;
++      chromaOut[i + 1] = testV;
++    }
++    if (!m_videoFrames)
++      CLog::Log(LOGWARNING, "the film window: KODI_VIDEO_WINDOW_TEST fills the window with {}",
++                std::string(std::getenv("KODI_VIDEO_WINDOW_TEST")));
++  }
++  else if (nv21)
++    CopyNv21Frame(static_cast<uint8_t*>(m_videoMaps[slot]), frameWidth, frameHeight, width, height, luma,
++                  chroma, strideLuma, strideChroma);
++  else if (packed)
++    CopyPackedFrame(out, frameWidth, frameHeight, offsetX, offsetY, drawWidth, drawHeight, width, height,
++                    packed, packedStride);
++  else
++    ConvertYuvFrame(out, frameWidth, frameHeight, offsetX, offsetY, drawWidth, drawHeight, width, height,
++                    luma, chroma, strideLuma, strideChroma);
++  m_videoWriteMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - writeStart).count();
++
++  // the slot just written is the compositor's to copy, until it says otherwise
++  m_videoReleased[slot] = false;
++
++  // a surface takes its picture by attaching one of those buffers, then saying
++  // which part of it changed. the whole surface is damaged on purpose: the
++  // letterbox bars are part of the picture here. The cost of the compositor's
++  // own calls is worth its own number next to the cost of the pixels: this is
++  // where a frame could wait for the compositor's socket instead of for the
++  // work of writing them.
++  const auto tellStart = std::chrono::steady_clock::now();
++  m_videoSurface.attach(m_videoBuffers[slot], 0, 0);
++  m_videoSurface.damage(0, 0, frameWidth, frameHeight);
++
++  if (!m_videoWindowShown)
++  {
++    m_videoWindowShown = true;
++    SetVideoHole(offsetX, offsetY, drawWidth, drawHeight);
++    CLog::LogF(LOGDEBUG, "the film window: the video window shows {}x{} inside {}x{}, Kodi's own hole is {}x{}+{}+{}, the "
++               "stream's primaries say {}",
++               width, height, frameWidth, frameHeight, drawWidth, drawHeight, offsetX, offsetY,
++               primaries ? primaries : "nothing");
++  }
++
++  m_videoSurface.commit();
++
++  // Ask the compositor for a drawing hint on the video window itself: it answers
++  // once per time it composites the window, which is the video's own frame rate
++  // as the compositor sees it, and it cancels an answer that never arrived when
++  // the next frame asks again. The hint's own object has to stay alive on
++  // Kodi's side until the compositor answers it: a callback the client forgets
++  // is answered for an object it no longer knows, and the count stays nil no
++  // matter how often the window is composited. Eight are held, one overwritten
++  // per frame, which is far more than the compositor ever leaves unanswered.
++  wayland::callback_t& hint = m_videoFrameHints[m_videoFrameHint];
++  m_videoFrameHint = (m_videoFrameHint + 1) % VIDEO_WINDOW_HINTS;
++  hint = m_videoSurface.frame();
++  hint.on_done() = [this](std::uint32_t) { ++m_paceVideoHints; };
++
++  m_videoTellMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tellStart).count();
++  ++m_videoFrames;
++
++  return true;
++}
++
++void CWinSystemWayland::CopyNv21Frame(uint8_t* out, int frameWidth, int frameHeight, int width, int height,
++                                      const uint8_t* luma, const uint8_t* chroma, int strideLuma,
++                                      int strideChroma)
++{
++  // the picture goes in exactly as the decoder made it: the luma plane first,
++  // the chroma plane under it, one byte for every pixel of luma and one pair
++  // for every two of them. Nothing is looked at, added to or clamped here.
++  uint8_t* const lumaOut = out;
++  uint8_t* const chromaOut = out + static_cast<size_t>(frameWidth) * frameHeight;
++  const int chromaBytes = width & ~1;
++
++  if (strideLuma == frameWidth)
++    std::memcpy(lumaOut, luma, static_cast<size_t>(width) * height);
++  else
++  {
++    // the decoder pads its rows, the shared memory never does, so the rows go
++    // one at a time
++    for (int y = 0; y < height; ++y)
++      std::memcpy(lumaOut + static_cast<size_t>(y) * frameWidth, luma + static_cast<size_t>(y) * strideLuma,
++                  width);
++  }
++
++  if (strideChroma == frameWidth)
++    std::memcpy(chromaOut, chroma, static_cast<size_t>(frameWidth) * (height / 2));
++  else
++  {
++    for (int y = 0; y < height / 2; ++y)
++      std::memcpy(chromaOut + static_cast<size_t>(y) * frameWidth, chroma + static_cast<size_t>(y) * strideChroma,
++                  chromaBytes);
++  }
++}
++
++void CWinSystemWayland::ConvertYuvFrame(uint32_t* out, int frameWidth, int frameHeight, int offsetX,
++                                        int offsetY, int drawWidth, int drawHeight, int width, int height,
++                                        const uint8_t* luma, const uint8_t* chroma, int strideLuma,
++                                        int strideChroma)
++{
++  // the primaries the container asked for decide where the YUV cube lands in
++  // RGB. everything this board is asked to play declares bt709 or says nothing;
++  // a bt601 stream is read with the same matrix, because the two differ in how
++  // they are encoded, not in the matrix that takes them back to RGB. the matrix
++  // both passes use is the studio-range one, so the luma is read from 16 to 235
++  // rather than from 0 to 255.
++  for (int y = 0; y < offsetY; ++y)
++    std::fill_n(out + static_cast<size_t>(y) * frameWidth, frameWidth, 0xff000000u);
++  for (int y = offsetY + drawHeight; y < frameHeight; ++y)
++    std::fill_n(out + static_cast<size_t>(y) * frameWidth, frameWidth, 0xff000000u);
++
++  // when the picture is exactly the window's size, which is what this seat's
++  // 1080p IPTV and the 1080p files on the card are, the row mapping is the
++  // identity: a row of the picture is a row of the frame, and that is the case
++  // the vector pass runs on. A picture that has to be scaled stays with the
++  // plain loop, which is the one that decides the row mapping per pixel.
++#ifdef __ARM_NEON
++  if (drawWidth == width && drawHeight == height)
++  {
++    for (int y = 0; y < drawHeight; ++y)
++    {
++      const uint8_t* lumaRow = luma + static_cast<size_t>(y) * strideLuma;
++      const uint8_t* chromaRow = chroma + static_cast<size_t>(y >> 1) * strideChroma;
++      uint32_t* outRow = out + static_cast<size_t>(offsetY + y) * frameWidth + offsetX;
++      const int done = ConvertRowNeon(outRow, lumaRow, chromaRow, drawWidth);
++      if (done < drawWidth)
++        ConvertRowScalar(outRow + done, lumaRow + done, chromaRow + done, drawWidth - done,
++                             drawWidth - done);
++    }
++    return;
++  }
++#endif
++
++  for (int y = 0; y < drawHeight; ++y)
++  {
++    const int sourceY = static_cast<int>((static_cast<int64_t>(y) * height) / drawHeight);
++    const uint8_t* lumaRow = luma + static_cast<size_t>(sourceY) * strideLuma;
++    const uint8_t* chromaRow = chroma + static_cast<size_t>(sourceY >> 1) * strideChroma;
++    uint32_t* outRow = out + static_cast<size_t>(offsetY + y) * frameWidth + offsetX;
++
++    for (int x = 0; x < offsetX; ++x)
++      outRow[x] = 0xff000000u;
++    for (int x = offsetX + drawWidth; x < frameWidth; ++x)
++      outRow[x] = 0xff000000u;
++
++    ConvertRowScalar(outRow, lumaRow, chromaRow, drawWidth, width);
++  }
++}
++
++
++void CWinSystemWayland::CopyPackedFrame(uint32_t* out, int frameWidth, int frameHeight, int offsetX,
++                                        int offsetY, int drawWidth, int drawHeight, int width, int height,
++                                        const uint8_t* rgba, int stride)
++{
++  // the frame is already red-green-blue bytes, in the order this shared memory
++  // keeps them, because the pipeline's own convert put them there: the bars are
++  // painted and the picture's rows are copied, and nothing is done per pixel
++  const bool oneToOne = (drawWidth == width && drawHeight == height);
++
++  // a picture that is exactly the window and packed as tightly as the frame
++  // is one straight copy of the whole picture, bars and all
++  if (oneToOne && offsetX == 0 && offsetY == 0 && stride == width * 4)
++  {
++    std::memcpy(out, rgba, static_cast<size_t>(frameWidth) * frameHeight * 4);
++    return;
++  }
++
++  for (int y = 0; y < offsetY; ++y)
++    std::fill_n(out + static_cast<size_t>(y) * frameWidth, frameWidth, 0xff000000u);
++  for (int y = offsetY + drawHeight; y < frameHeight; ++y)
++    std::fill_n(out + static_cast<size_t>(y) * frameWidth, frameWidth, 0xff000000u);
++
++  for (int y = 0; y < drawHeight; ++y)
++  {
++    const int sourceY = oneToOne ? y : static_cast<int>((static_cast<int64_t>(y) * height) / drawHeight);
++    const uint8_t* sourceRow = rgba + static_cast<size_t>(sourceY) * stride;
++    uint32_t* outRow = out + static_cast<size_t>(offsetY + y) * frameWidth + offsetX;
++
++    for (int x = 0; x < offsetX; ++x)
++      outRow[x] = 0xff000000u;
++    for (int x = offsetX + drawWidth; x < frameWidth; ++x)
++      outRow[x] = 0xff000000u;
++
++    if (drawWidth == width && offsetX == 0 && stride == width * 4)
++      std::memcpy(outRow, sourceRow, static_cast<size_t>(drawWidth) * 4);
++    else
++    {
++      for (int x = 0; x < drawWidth; ++x)
++      {
++        const int sourceX = static_cast<int>((static_cast<int64_t>(x) * width) / drawWidth) * 4;
++        std::memcpy(outRow + x, sourceRow + sourceX, 4);
++      }
++    }
++  }
++}
++
++wl_display* CWinSystemWayland::GetWaylandDisplay()
++{
++  // the connection belongs to the window system for as long as it is alive,
++  // which is longer than any stream: the sink that is given this display is
++  // told not to take ownership of it and never disconnects it
++  if (!m_connection)
++    return nullptr;
++
++  wayland::display_t& display = m_connection->GetDisplay();
++  if (!display.proxy_has_object())
++    return nullptr;
++
++  return reinterpret_cast<wl_display*>(display.c_ptr());
++}
++
++wl_surface* CWinSystemWayland::GetWaylandSurface()
++{
++  // Kodi's own toplevel surface: a sink that is shown inside the window rather
++  // than as a window of its own embeds into this one, which is what keeps
++  // Kodi's input focus, its decorations and its shell state untouched
++  if (!m_surface.proxy_has_object())
++    return nullptr;
++
++  return reinterpret_cast<wl_surface*>(m_surface.c_ptr());
++}
++
++wl_surface* CWinSystemWayland::GetWaylandVideoSurface()
++{
++  // the surface of the video window: Kodi's own window's, in the sense that the
++  // subcompositor made it a child of it at window creation and clipped it to
++  // it, but hung below Kodi's pixels, so the frame a sink commits there is
++  // composited with Kodi's window, in Kodi's layer, and the skin, the OSD and
++  // the subtitles are drawn over it. Nothing is asked of the sink here: it is
++  // given the surface and the display it belongs to, and it attaches, damages
++  // and commits its own buffers, on its own clock (desync), which is how a
++  // sixty-picture-a-second film is kept off Kodi's thirty-a-second render loop.
++  if (!m_videoSurface || !m_videoSurface.proxy_has_object())
++    return nullptr;
++
++  return reinterpret_cast<wl_surface*>(m_videoSurface.c_ptr());
++}
++
++void CWinSystemWayland::HideVideoWindow()
++{
++  // Kodi's own surface goes back to being opaque over the whole of it, which
++  // is what makes the frame frozen in the sub-surface behind it invisible
++  // again. The window and its pools stay: the next stream writes into them the
++  // same way.
++  if (!m_videoWindowShown)
++    return;
++
++  m_videoWindowShown = false;
++  SetVideoHole(0, 0, 0, 0);
++  CLog::Log(LOGDEBUG, "the film window: the video window is hidden again, Kodi's surface is opaque as a whole");
++}
++
++CRect CWinSystemWayland::FitVideoWindow(int width, int height) const
++{
++  // the letterboxed fit of a frame inside Kodi's own surface: as large as the
++  // panel allows without stretching it, centred in what is left over. This is
++  // the same fit the frame is written into the surface with above, and it is
++  // the rectangle a sink drawing into that surface is told to render into, so
++  // the picture and the hole cannot disagree: they are the same two numbers.
++  const int surfaceWidth = m_bufferSize.Width();
++  const int surfaceHeight = m_bufferSize.Height();
++  if (width <= 0 || height <= 0 || surfaceWidth <= 0 || surfaceHeight <= 0)
++    return CRect(0, 0, 0, 0);
++
++  // the scale is kept in whole ten-thousandths so a 1920x1080 frame in a
++  // 1920x1080 surface comes back exact rather than a pixel off
++  const int scaleWidth = static_cast<int>(static_cast<int64_t>(surfaceWidth) * 10000 / width);
++  const int scaleHeight = static_cast<int>(static_cast<int64_t>(surfaceHeight) * 10000 / height);
++  const int scale = scaleWidth < scaleHeight ? scaleWidth : scaleHeight;
++  if (scale <= 0)
++    return CRect(0, 0, 0, 0);
++
++  const int drawWidth = static_cast<int>(static_cast<int64_t>(width) * scale / 10000);
++  const int drawHeight = static_cast<int>(static_cast<int64_t>(height) * scale / 10000);
++  const int offsetX = (surfaceWidth - drawWidth) / 2;
++  const int offsetY = (surfaceHeight - drawHeight) / 2;
++
++  return CRect(offsetX, offsetY, offsetX + drawWidth, offsetY + drawHeight);
++}
++
++void CWinSystemWayland::ShowVideoWindow(int width, int height)
++{
++  // the hole goes where the picture is: see FitVideoWindow, which is the one
++  // place the rectangle is worked out, and SetVideoHole, which is the one place
++  // it changes. Kodi's opaque region subtracts it, so the sink's frame shows
++  // through while the skin, the OSD and the subtitles keep drawing over it.
++  const CRect hole = FitVideoWindow(width, height);
++  if (hole.Width() <= 0 || hole.Height() <= 0)
++    return;
++
++  // CRect is float-based here (CRectGen<float>), and the hole and the opaque
++  // region are counted in whole pixels, so the rectangle is taken by its
++  // corners and rounded down at the use
++  SetVideoHole(static_cast<int>(hole.x1), static_cast<int>(hole.y1),
++               static_cast<int>(hole.Width()), static_cast<int>(hole.Height()));
++  if (!m_videoWindowShown)
++  {
++    m_videoWindowShown = true;
++    CLog::Log(LOGDEBUG,
++              "the film window: the video window is open again at {}x{} of Kodi's surface, the sink's "
++              "frame shows through the hole Kodi cut",
++              static_cast<int>(hole.Width()),
++              static_cast<int>(hole.Height()));
++  }
++}
++
++CRect CWinSystemWayland::GetVideoHole() const
++{
++  // the rectangle the video window shows through, in the surface's own
++  // coordinates: empty width and height while no window is open
++  return CRect(m_holeX.load(), m_holeY.load(),
++               m_holeX.load() + m_holeWidth.load(), m_holeY.load() + m_holeHeight.load());
++}
++
++void CWinSystemWayland::SetVideoHole(int x, int y, int width, int height)
++{
++  m_holeX.store(x);
++  m_holeY.store(y);
++  m_holeWidth.store(width);
++  m_holeHeight.store(height);
++  ApplyOpaqueRegion();
++}
++
++void CWinSystemWayland::ReleaseVideoPool(int slot)
++{
++  if (slot < 0 || slot >= VIDEO_WINDOW_BUFFERS)
++    return;
++
++  m_videoBuffers[slot] = wayland::buffer_t();
++  m_videoPools[slot] = wayland::shm_pool_t();
++  m_videoReleased[slot] = false;
++  if (m_videoMaps[slot])
++  {
++    munmap(m_videoMaps[slot], m_videoBytes[slot]);
++    m_videoMaps[slot] = nullptr;
++  }
++  if (m_videoFds[slot] >= 0)
++  {
++    ::close(m_videoFds[slot]);
++    m_videoFds[slot] = -1;
++  }
++  m_videoBytes[slot] = 0;
++}
++
+ void CWinSystemWayland::ApplyWindowGeometry()
+ {
+   m_shellSurface->SetWindowGeometry(m_windowDecorator->GetWindowGeometry());
+@@ -1288,6 +2192,10 @@
+ {
+   CLog::LogF(LOGINFO, "Setting Wayland buffer scale to {}", m_scale);
+   m_surface.set_buffer_scale(m_scale);
++  // the sub-surface is positioned in the parent's surface coordinates, so it
++  // has to use the same scale as the parent to cover the same rectangle
++  if (m_videoSubsurface && m_videoSurface.can_set_buffer_scale())
++    m_videoSurface.set_buffer_scale(m_scale);
+   m_windowDecorator->SetState(m_configuredSize, m_scale, m_shellSurfaceState);
+   m_seatInputProcessing->SetCoordinateScale(m_scale);
+ }
+@@ -1413,14 +2321,24 @@
+     // while it is minimized (since the wait needs to be interrupted for that).
+     // -> Use Wait with timeout here so we can maintain a reasonable frame rate
+     //    even when the window is not visible and we do not get any frame callbacks.
+-    if (m_frameCallbackEvent.Wait(50ms))
++    const auto waitStart = std::chrono::steady_clock::now();
++    const bool hinted = m_frameCallbackEvent.Wait(50ms);
++    m_paceWaitMs += std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now() - waitStart).count();
++    if (hinted)
+     {
++      ++m_paceHints;
+       // Only reset frame callback object a callback was received so a
+       // new one is not requested continuously
+       m_frameCallback = {};
+       m_frameCallbackEvent.Reset();
+     }
++    else
++    {
++      ++m_paceTimeouts;
++    }
+   }
++  ++m_pacePresents;
+ 
+   if (!m_frameCallback)
+   {
+@@ -1435,9 +2353,37 @@
+ 
+ void CWinSystemWayland::FinishFramePresentation()
+ {
++  const auto paceStart = std::chrono::steady_clock::now();
+   ProcessMessages();
+ 
+   m_frameStartTime = std::chrono::steady_clock::now();
++
++  // One line a second, and only while Kodi presents, so the pace of a playback
++  // can be read out of the log: how often Kodi presented, how often the
++  // compositor's drawing hint arrived, how often that wait ran out, and how
++  // often the compositor actually composited the video window. Kodi's own
++  // present loop is what paces the video player, so knowing which of these
++  // is the small number says who is the pacer.
++  const auto now = std::chrono::steady_clock::now();
++  if (m_paceSince.time_since_epoch().count() == 0)
++    m_paceSince = now;
++  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_paceSince).count();
++  if (elapsed >= 1000)
++  {
++    // The video window's own two costs go on the same line: a frame that is
++    // slow because of the pixels it writes and a frame that is slow because of
++    // the compositor's calls need different fixes, and this is the only place
++    // both are read together.
++    CLog::LogF(LOGDEBUG,
++               "Wayland pacing: {} presents, {} took the drawing hint, {} waited out the 50 ms, {} ms waiting. Video window: {} "
++               "frames, {} ms writing the picture, {} ms in the compositor's calls, composited {} times",
++               m_pacePresents.exchange(0), m_paceHints.exchange(0), m_paceTimeouts.exchange(0), m_paceWaitMs.exchange(0),
++               m_videoFrames, m_videoWriteMs, m_videoTellMs, m_paceVideoHints.exchange(0));
++    m_videoFrames = 0;
++    m_videoWriteMs = 0.0;
++    m_videoTellMs = 0.0;
++    m_paceSince = now;
++  }
+ }
+ 
+ float CWinSystemWayland::GetFrameLatencyAdjustment()

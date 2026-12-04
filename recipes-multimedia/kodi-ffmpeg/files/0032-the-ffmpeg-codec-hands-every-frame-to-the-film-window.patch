@@ -1,0 +1,91 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
+@@ -317,6 +317,22 @@
+ {
+   Dispose();
+ }
++
++// Whether the film window of the wayland window system carries the picture right
++// now: the renderer asks, the codec answers. Only this codec and the renderer
++// keep track of the handover, so a static is enough.
++static bool s_ffmpegWindowInUse = false;
++
++bool CDVDVideoCodecFFmpeg::IsWindowInUse()
++{
++  return s_ffmpegWindowInUse;
++}
++
++void CDVDVideoCodecFFmpeg::SetWindowInUse(bool inUse)
++{
++  s_ffmpegWindowInUse = inUse;
++}
++
+ 
+ bool CDVDVideoCodecFFmpeg::Open(CDVDStreamInfo &hints, CDVDCodecOptions &options)
+ {
+@@ -916,6 +932,48 @@
+   buffer->SetRef(m_pFrame);
+   pVideoPicture->videoBuffer = buffer;
+ 
++  // The film window of the wayland window system takes the picture as soon as
++  // the decoder made it: the compositor carries the pixels from here, and neither
++  // a texture upload nor a shader draw belongs to this frame any more. Only the
++  // NV21 order the decoder already made is offered; anything else keeps Kodi's
++  // own render path exactly as it was.
++  {
++    CWinSystemBase* windowSystem = CServiceBroker::GetWinSystem();
++    uint8_t* planes[YuvImage::MAX_PLANES]{};
++    int strides[YuvImage::MAX_PLANES]{};
++    buffer->GetPlanes(planes);
++    buffer->GetStrides(strides);
++    const int width = static_cast<int>(pVideoPicture->iWidth);
++    const int height = static_cast<int>(pVideoPicture->iHeight);
++    const bool usable = windowSystem != nullptr && buffer->GetFormat() == AV_PIX_FMT_NV21 &&
++                      planes[0] != nullptr && planes[1] != nullptr && width > 0 && height > 0;
++    if (usable)
++    {
++      if (!s_ffmpegWindowInUse)
++        windowSystem->ShowVideoWindow(width, height);
++      if (windowSystem->ShowVideoFrame(planes[0], planes[1], strides[0], strides[1], width, height,
++                                          nullptr))
++      {
++        if (!s_ffmpegWindowInUse)
++          CLog::Log(LOGINFO, "CDVDVideoCodecFFmpeg: the film window carries {}x{} NV21 pictures",
++                    width, height);
++        s_ffmpegWindowInUse = true;
++      }
++      else if (s_ffmpegWindowInUse)
++      {
++        CLog::Log(LOGINFO, "CDVDVideoCodecFFmpeg: the film window let go, Kodi draws its own picture again");
++        windowSystem->HideVideoWindow();
++        s_ffmpegWindowInUse = false;
++      }
++    }
++    else if (s_ffmpegWindowInUse)
++    {
++      CLog::Log(LOGINFO, "CDVDVideoCodecFFmpeg: this stream is not NV21, Kodi draws its own picture again");
++      windowSystem->HideVideoWindow();
++      s_ffmpegWindowInUse = false;
++    }
++  }
++
+   if (m_processInfo.GetVideoSettings().m_PostProcess)
+   {
+     m_postProc.SetType(CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_videoPPFFmpegPostProc, false);
+@@ -944,6 +1002,16 @@
+   m_filters = "";
+   FilterClose();
+   m_dropCtrl.Reset(false);
++
++  // the film window belongs to one run of the stream: after a flush, Kodi draws
++  // its own picture again until the codec hands a fresh one over.
++  if (s_ffmpegWindowInUse)
++  {
++    CWinSystemBase* windowSystem = CServiceBroker::GetWinSystem();
++    if (windowSystem != nullptr)
++      windowSystem->HideVideoWindow();
++    s_ffmpegWindowInUse = false;
++  }
+ }
+ 
+ void CDVDVideoCodecFFmpeg::Reopen()

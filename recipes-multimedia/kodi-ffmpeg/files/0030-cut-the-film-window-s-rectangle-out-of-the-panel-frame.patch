@@ -1,0 +1,28 @@
+--- a/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
++++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
+@@ -107,6 +107,25 @@
+ 
+ void CWinSystemWaylandEGLContextGLES::PresentRenderImpl(bool rendered)
+ {
++  if (rendered)
++  {
++    // A window below another one is only seen where the window above it has
++    // painted nothing. Kodi's skin paints an opaque background the whole width
++    // of the screen, and the film window's picture already sits with the
++    // compositor in a window under Kodi's own, so this frame has to give that
++    // picture room: the rectangle the video window shows through is cut out of
++    // it here, as late as it can be cut -- after the skin, the OSD and
++    // everything else Kodi drew -- with the same numbers the opaque region
++    // subtracts, cleared to nothing at all rather than to a colour.
++    const CRect hole = GetVideoHole();
++    if (hole.Width() > 0 && hole.Height() > 0)
++    {
++      SetScissors(hole);
++      ClearBuffers(0x00000000u);
++      ResetScissors();
++    }
++  }
++
+   PresentFrame(rendered);
+ }
+ 

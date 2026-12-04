@@ -1,0 +1,15 @@
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h
+@@ -41,6 +41,12 @@
+   unsigned GetAllowedReferences() override;
+   bool GetCodecStats(double &pts, int &droppedFrames, int &skippedPics) override;
+   void SetCodecControl(int flags) override;
++
++  // Whether the film window of the wayland window system carries the picture
++  // right now: the renderer asks here (see CLinuxRendererGLES::Render) and the
++  // codec answers, at the moment a frame is handed over. See ShowVideoFrame.
++  static bool IsWindowInUse();
++  static void SetWindowInUse(bool inUse);
+ 
+   IHardwareDecoder* GetHWAccel() override;
+   bool GetPictureCommon(VideoPicture* pVideoPicture) override;
