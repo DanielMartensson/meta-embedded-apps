@@ -33,16 +33,19 @@ runs cargo with `--manifest-path` from the build directory, so a
 | --- | --- |
 | fetched from | crates.io, by `cargo fetch --manifest-path ${S}/Cargo.toml` in `do_configure` |
 | fetched into | the class's `CARGO_HOME`, `${COMPATIBLE_PACKDIR}/cargo_home`, one directory per recipe |
-| what pins them | upstream's `Cargo.lock` at SRCREV - 966 package entries, 10357 lines - whose own per-package `hash` cargo verifies |
-| crates fetched | **963** crate sources, the graph this build reaches; the Windows-only edges upstream's manifests name are fetched too and never compiled here |
-| offline after that | every cargo call from `do_configure:append` on runs `--offline`, and the offline `cargo generate-lockfile` beside it fails at once if a crate the reduced graph needs is missing |
+| what pins them | upstream's `Cargo.lock` at SRCREV (966 entries), refreshed by the fetch after the patches; cargo verifies each package's own `hash` |
+| crates fetched | **952** crate sources, the graph this build reaches; the Windows-only edges upstream's manifests name are fetched too and never compiled here |
+| offline after that | every cargo call from `do_configure:append` on runs `--offline`; `cargo fetch --locked --offline` proves every crate the refreshed lock names is already in `CARGO_HOME`, without re-resolving - a fresh resolution would refuse `clipboard-win` 5.4.1, yanked on crates.io |
 | what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **171 405 886 bytes**, sha256 `2da4c34b360ad2185c37a58776b228a7f01feda66dd1d5b30c072b4ee57939b9` - out of git, because GitHub refused a push carrying it: `File ... is 163.47 MB; this exceeds GitHub's file size limit of 100.00 MB` |
 | why it was that big | measured out of the archive: windows-0.54.0 146609567 B, windows-0.58.0 122827730, `windows` 114291591, winapi-x86_64-pc-windows-gnu 53322156, winapi-i686-pc-windows-gnu 51092526, five windows-sys 116842658 between them - crates upstream's manifests name and this target never compiles |
 | where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all |ot binaries |
 
-Every cargo call in the recipe runs `--offline`, so the fetched tree covering the
-patched graph is proved rather than assumed: the offline lock refresh fails at
-once if a crate the reduced graph needs is not already in `CARGO_HOME`.
+Every cargo call in the recipe runs `--offline`, so the fetched tree covering
+the patched graph is proved rather than assumed: `cargo fetch --locked --offline`
+fails at once if a crate the refreshed lock names is not already in
+`CARGO_HOME`. It deliberately does not regenerate the lock: a fresh resolution
+refuses clipboard-win 5.4.1 - the version this lock pins and copypasta asks for -
+because crates.io has yanked it.
 
 ## The four answers the build gave
 

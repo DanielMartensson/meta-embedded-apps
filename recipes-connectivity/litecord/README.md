@@ -27,7 +27,7 @@ a time. `df -h /` on the seat reads 839 M free before the install; the installed
 binary is 61 MB.
 
 The recipe builds from a pinned tag and fetches its crates once, in
-`do_configure`, where bitbake still has network: the 963 crate sources
+`do_configure`, where bitbake still has network: the 952 crate sources
 `Cargo.lock` resolves to land in the class's own `CARGO_HOME`, a directory of
 the recipe's own, and every cargo call after that runs `--offline` - so
 `do_compile` still reads only what is already on disk. A 171 MB vendor tarball
