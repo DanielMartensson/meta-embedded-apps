@@ -58,7 +58,7 @@ under `CARGO_HOME`, which this class moves into the task's own directory - and
 that is also why the crates are fetched there now, rather than from a tarball
 unpacked beside the tree.
 
-**2. all 963 crates compiled, then `rust-lld: error: unable to find library
+**2. all 963 vendored crates compiled, then `rust-lld: error: unable to find library
 -lxcb`.** Patch 0001 takes winit's X11 back end out: Litecord's own `winit =
 "0.30"` line becomes `default-features = false` with the four wayland features
 (`rwh_06`, `wayland`, `wayland-dlopen`, `wayland-csd-adwaita`). The wayland half

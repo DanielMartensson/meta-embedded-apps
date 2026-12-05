@@ -25,7 +25,7 @@ PKGR = "r0.02"
 
 S = "${WORKDIR}/git"
 
-# The 963 crates this lock file resolves to are fetched, not carried: bitbake
+# The 952 crates this build's graph reaches are fetched, not carried: bitbake
 # runs do_compile in a sandbox without network, and a cargo build that fetches
 # its dependencies dies there - so the fetch belongs to do_configure, where the
 # class's CARGO_HOME is one directory of this recipe's own
@@ -58,7 +58,7 @@ inherit cargo_bin
 # with cairo-rs and pango beside them; `alsa`/`alsa-sys` ask for asound, and
 # native-tls - which both reqwest and tokio-tungstenite select - is OpenSSL.
 # No X11 library is in the list, and that is 0001 and 0002's job rather than a
-# fact of upstream: the build died at the last step, after all 963 crates
+# fact of upstream: the build died at the last step, after all 963 vendored crates
 # compiled, on `rust-lld: error: unable to find library -lxcb`, and once libxcb
 # was made available by hand, `unable to find library -lxdo`. `cargo tree
 # --invert` named the chain for the second one as `tray-icon -> muda -> libxdo
@@ -175,7 +175,7 @@ FILES:${PN}-dev = ""
 FILES:${PN}-dbg = "${bindir}/.debug/litecord"
 
 # What this resolves to, counted off a build: upstream's Cargo.lock has 966 entries
-# and the fetch brings the 963 this build's graph reaches. Windows-only crates are
+# and the fetch brings the 952 this build's graph reaches. Windows-only crates are
 # part of that graph - `windows`, the five `windows-sys` versions and the two `winapi`
 # packages are named by upstream's own manifests - so they are fetched and never
 # compiled for this target: fetching them costs a build minute, committing them cost
