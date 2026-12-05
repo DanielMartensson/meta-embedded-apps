@@ -119,13 +119,15 @@ do_configure[network] = "1"
 
 # The patch changes features, and features change which crates the graph
 # resolves to - tray-icon's gtk/libxdo half disappears with it - so upstream's
-# Cargo.lock no longer matches the manifests and cargo refuses to build:
-# "the lock file needs to be updated but --locked was passed". The refresh runs
-# offline, one step behind the fetch, which is what makes it a proof rather than
-# a formality: nothing here can reach a network, so a crate the reduced graph
-# needs and the fetch did not bring fails at once.
+# Cargo.lock no longer matches the manifests: the online fetch above refreshes
+# it. What follows is the offline proof that the refreshed lock covers the
+# graph. It must not regenerate the lock: a fresh resolution picks the newest
+# version of every crate, and clipboard-win 5.4.1 - the version this lock pins
+# and copypasta asks for - is yanked now, so `cargo generate-lockfile` refuses
+# it. `cargo fetch --locked --offline` keeps the pin and only checks that every
+# crate it names is already in CARGO_HOME.
 do_configure:append() {
-    cargo generate-lockfile --offline --manifest-path ${S}/Cargo.toml
+    cargo fetch --offline --locked --manifest-path ${S}/Cargo.toml
     bbnote "lock entries after the patch: $(grep -c 'name = \"' ${S}/Cargo.lock)"
 }
 
