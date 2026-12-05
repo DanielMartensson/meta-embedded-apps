@@ -21,7 +21,23 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # changes, so it is pinned above what the boards already carry (r0.4 went on
 # the STM32MP25 seat by hand during the measurement runs). Pinning keeps a
 # later build from producing a deb that dpkg would refuse to install over it.
-PKGR = "r0.5"
+# r0.7, two answers to a look at the panel with a film on it:
+#   * The three controls a film on the disk has nothing to do - resolution,
+#     fullscreen, download - used to be left out of the row, which left holes
+#     between the buttons that still work and read as a mistake. They stay in
+#     the row now and are drawn the way a disabled control looks: 0.4 opacity,
+#     and their MouseArea is switched off, so a press does nothing.
+#   * The strip fades away and comes back over a film exactly as it does over
+#     the search player's panel: 5 s after the pointer leaves the strip, and 5
+#     s of a pointer that does not move at all. A film's panel window is the
+#     size of the whole output, so "over the strip" has to be tested by hand -
+#     chrome.mapFromItem carries the strip's offset and the panel's scale, so
+#     it stays right at M, L and XL too. The window stays mapped while the
+#     controls are invisible, so ESC and a click still land where they were.
+# r0.6 hid the fullscreen button for a film; this round draws it greyed instead,
+# for the reason measured on the seat: the picture's window is already the size
+# of the whole output, so a press of that button changed nothing at all.
+PKGR = "r0.7"
 
 SECTION = "graphics"
 
@@ -30,8 +46,8 @@ SECTION = "graphics"
 # with playFile() added. It is a directory rather than a tarball because the diff
 # against upstream YtGst is the whole point of reading it.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
-SRC_URI = "file://vpu-player/"
-S = "${WORKDIR}/vpu-player"
+SRC_URI = "file://kodi-gst-player/"
+S = "${WORKDIR}/kodi-gst-player"
 
 DEPENDS = " \
     qtbase \
@@ -63,27 +79,34 @@ inherit qt6-cmake pkgconfig
 DEPENDS:append = " qtdeclarative-native qtwayland-native"
 
 # The binary and the QML module only: cmake's own install() puts the binary in
-# ${bindir}, and the module under ${B}/VpuPlayer (qmldir, *.qmltypes, qml/*.qml)
+# ${bindir}, and the module under ${B}/KodiGstPlayer (qmldir, *.qmltypes, qml/*.qml)
 # is copied verbatim, because main.cpp calls
-# engine.loadFromModule("VpuPlayer", "PlayerWindow"), which resolves the URI
+# engine.loadFromModule("KodiGstPlayer", "PlayerWindow"), which resolves the URI
 # against the QML import path (${libdir}/qml on this distro) and otherwise dies
-# with "module VpuPlayer is not installed".
+# with "module KodiGstPlayer is not installed".
 do_install() {
 	install -d ${D}${bindir}
-	install -m 0755 ${B}/vpu-player ${D}${bindir}/vpu-player
+	install -m 0755 ${B}/kodi-gst-player ${D}${bindir}/kodi-gst-player
 
-	install -d ${D}${libdir}/qml/VpuPlayer
-	cp -a ${B}/VpuPlayer/. ${D}${libdir}/qml/VpuPlayer/
+	install -d ${D}${libdir}/qml/KodiGstPlayer
+	cp -a ${B}/KodiGstPlayer/. ${D}${libdir}/qml/KodiGstPlayer/
 	# cp -a keeps the build user's ownership; hand the module to root so the
 	# packages do not carry the host uid (QA host-user-contaminated).
-	chown -R root:root ${D}${libdir}/qml/VpuPlayer/
+	chown -R root:root ${D}${libdir}/qml/KodiGstPlayer/
 }
 
 # Claim the installed QML module; otherwise do_package fails with
 # "installed-vs-shipped" for qmldir, the *.qmltypes and the qml/*.qml files.
-FILES:${PN} += "${libdir}/qml/VpuPlayer"
+# The seat carries this player under the name `vpu-player` (the deb that first
+# played films through Kodi's own rule). The name is now `kodi-gst-player`, because
+# the app is only ever started by Kodi: name both the conflict and the replacement
+# so the package manager can take the new name over the old one in one step.
+RCONFLICTS:${PN} += "vpu-player"
+RREPLACES:${PN} += "vpu-player"
 
-# The generated vpu-player_qml_module_dir_map.qrc embeds the build directory path
+FILES:${PN} += "${libdir}/qml/KodiGstPlayer"
+
+# The generated kodi-gst-player_qml_module_dir_map.qrc embeds the build directory path
 # (Qt writes it as the qresource alias target). It is only a build-time map of the
 # module directory; the installed files are what the QML engine reads, so the
 # leaked path is harmless and the check is skipped.

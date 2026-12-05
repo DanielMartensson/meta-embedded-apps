@@ -45,7 +45,7 @@ Window {
     visible: false
     // The same colour as the search window, so the two look like one program.
     color: "#0b0b0c"
-    title: videoTitle.length > 0 ? videoTitle : qsTr("YtGst Player")
+    title: videoTitle.length > 0 ? videoTitle : qsTr("Film")
     // The frame is ours; asking for platform decorations would only be answered
     // by a compositor that draws them.
     flags: Qt.FramelessWindowHint

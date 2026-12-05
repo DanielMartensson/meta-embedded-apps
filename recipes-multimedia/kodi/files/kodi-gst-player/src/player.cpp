@@ -1071,7 +1071,7 @@ void Player::embedVideoIntoWindow()
 
 #if defined(YTGST_WAYLAND_EMBED)
     if (!GST_IS_VIDEO_OVERLAY(m_videoSink)) {
-        qWarning("vpu-player: this video sink has no GstVideoOverlay interface - "
+        qWarning("kodi-gst-player: this video sink has no GstVideoOverlay interface - "
                  "it draws in a window of its own");
         return;
     }
@@ -1079,7 +1079,7 @@ void Player::embedVideoIntoWindow()
     struct wl_display *display = nullptr;
     struct wl_surface *surface = waylandSurfaceOf(m_videoWindow.data(), &display);
     if (!surface || !display) {
-        qWarning("vpu-player: the video window has no Wayland surface yet - "
+        qWarning("kodi-gst-player: the video window has no Wayland surface yet - "
                  "waylandsink draws in a window of its own");
         return;
     }
@@ -1096,9 +1096,9 @@ void Player::embedVideoIntoWindow()
                                         (guintptr)surface);
     m_embeddedVideo = true;
     applyVideoRect();
-    qInfo("vpu-player: picture embedded in the application's own window");
+    qInfo("kodi-gst-player: picture embedded in the application's own window");
 #else
-    qWarning("vpu-player: built without Wayland window embedding - waylandsink "
+    qWarning("kodi-gst-player: built without Wayland window embedding - waylandsink "
              "draws in a window of its own");
 #endif
 }
@@ -1153,7 +1153,7 @@ void Player::updateProgress()
         // container of a file on the disk answered at all.
         if (m_localFile && !m_durationLogged && m_duration > 0) {
             m_durationLogged = true;
-            qInfo("vpu-player: length of the film: %lld ms",
+            qInfo("kodi-gst-player: length of the film: %lld ms",
                   static_cast<long long>(m_duration));
         }
     }
@@ -1173,7 +1173,7 @@ void Player::updateProgress()
         const int total = m_sinkBuffers.load();
         const double seconds = m_sinkBufferClock.restart() / 1000.0;
         if (seconds > 0.0)
-            fprintf(stderr, "vpu-player: video sink: %d frames in %.1f s = %.1f fps\n",
+            fprintf(stderr, "kodi-gst-player: video sink: %d frames in %.1f s = %.1f fps\n",
                     total - m_sinkBuffersLast, seconds, (total - m_sinkBuffersLast) / seconds);
         m_sinkBuffersLast = total;
     }
@@ -1370,7 +1370,7 @@ static bool prepareSoundServer()
     if (::stat(ownSocket.constData(), &info) == 0
         && S_ISSOCK(info.st_mode) && info.st_uid == getuid()) {
         qputenv("PULSE_SERVER", QByteArrayLiteral("unix:") + ownSocket);
-        qWarning("vpu-player: sound server is not in XDG_RUNTIME_DIR - using %s",
+        qWarning("kodi-gst-player: sound server is not in XDG_RUNTIME_DIR - using %s",
                  ownSocket.constData());
         return true;
     }
@@ -1384,7 +1384,7 @@ static bool prepareSoundServer()
                 + QByteArrayLiteral("/pulse/native");
             if (::stat(path.constData(), &info) == 0 && S_ISSOCK(info.st_mode)) {
                 qputenv("PULSE_SERVER", QByteArrayLiteral("unix:") + path);
-                qWarning("vpu-player: using the sound server of uid %u (%s)",
+                qWarning("kodi-gst-player: using the sound server of uid %u (%s)",
                          static_cast<unsigned>(info.st_uid), path.constData());
                 return true;
             }
@@ -1611,7 +1611,7 @@ void Player::buildPipeline()
             // there is no sound and play the picture alone.
             emit errorOccurred(tr("No sound server found - playing without audio."));
         } else if (qgetenv("YTGST_NO_AUDIO") == "1") {
-            qWarning("vpu-player: YTGST_NO_AUDIO=1 - playing without audio");
+            qWarning("kodi-gst-player: YTGST_NO_AUDIO=1 - playing without audio");
         } else {
             GstElement *aqueue = gst_element_factory_make("queue", "aqueue");
             GstElement *adecode = gst_element_factory_make("decodebin", "adecode");
@@ -1687,7 +1687,7 @@ void Player::buildPipeline()
             // Debug switch: the picture alone, to tell a stutter that the audio
             // causes from one that is there anyway (see the audio comment below
             // for how to measure the picture).
-            qWarning("vpu-player: YTGST_NO_AUDIO=1 - playing without audio");
+            qWarning("kodi-gst-player: YTGST_NO_AUDIO=1 - playing without audio");
         } else {
             // === AUDIO: an explicit chain, built like the picture ===
             // The sound is fetched and decoded here instead of through a
@@ -1852,7 +1852,7 @@ void Player::attachSinkProbe(GstElement *videoBin)
                               if ((count % 120) == 0) {
                                   const GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
                                   fprintf(stderr,
-                                          "vpu-player: video sink %d buffers, last pts %" GST_TIME_FORMAT "\n",
+                                          "kodi-gst-player: video sink %d buffers, last pts %" GST_TIME_FORMAT "\n",
                                           count, GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
                               }
                               return GST_PAD_PROBE_OK;
@@ -1875,7 +1875,7 @@ void Player::attachSinkProbe(GstElement *videoBin)
     }
 
     m_sinkBufferClock.start();
-    fprintf(stderr, "vpu-player: counting video sink frames (YTGST_DEBUG_FPS=1)\n");
+    fprintf(stderr, "kodi-gst-player: counting video sink frames (YTGST_DEBUG_FPS=1)\n");
 }
 
 void Player::disposePipeline()
@@ -1929,9 +1929,9 @@ void Player::onBusMessage(GstBus *bus, GstMessage *msg, gpointer userData)
             const QString message = QString::fromUtf8(error->message);
             // Without this the reason a stream fails never reaches the journal,
             // only the QML error label - and most failures happen before that.
-            qWarning("vpu-player: GStreamer error: %s", error->message);
+            qWarning("kodi-gst-player: GStreamer error: %s", error->message);
             if (debug)
-                qWarning("vpu-player: GStreamer debug: %s", debug);
+                qWarning("kodi-gst-player: GStreamer debug: %s", debug);
             // A failure in the audio playbin (a sound server that went away, an
             // HDMI hiccup) must not take the picture down with it: report it and
             // keep playing.
@@ -1958,7 +1958,7 @@ void Player::onBusMessage(GstBus *bus, GstMessage *msg, gpointer userData)
             // still be started again with the play button, so there it only
             // stops.
             if (self->m_localFile) {
-                fprintf(stderr, "vpu-player: the film ended, closing\n");
+                fprintf(stderr, "kodi-gst-player: the film ended, closing\n");
                 emit self->endOfStream();
             }
             break;
