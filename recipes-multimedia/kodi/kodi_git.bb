@@ -196,9 +196,6 @@ S = "${WORKDIR}/git"
 
 inherit cmake
 
-# PKGR pinned, as the rest of this layer pins: the deb's version must sort above
-# what a board already carries, or dpkg -i on the seat refuses rather than
-# replacing. Bumped per release line of this recipe, not per rebuild.
 # PKGR pinned, as the rest of this layer pins: the deb version has to sort
 # above what this NAME last carried, or bitbake fails its version-going-backwards
 # QA check and dpkg on the seat would refuse rather than replace. Under the old
@@ -215,6 +212,10 @@ inherit cmake
 # `NOTE: Multiple providers are available for runtime libgstwayland-1.0-0` and
 # the `build-deps` QA warning that followed it. The package name alone is enough
 # and is what ../kodi-gst-player already does.
+
+# r0.86 stays: -DENABLE_PYTHON=ON was tried, measured, and is not taken (see
+# the comment above EXTRA_OECMAKE and PROOF.md beside this file), so this round
+# changes no byte of the package the seat already carries.
 PKGR = "r0.86"
 
 # Everything Kodi links that this collection has a recipe for, named
@@ -288,6 +289,12 @@ PKGR = "r0.86"
 # the mainloop and simple halves beside libpulse - the collection already ships
 # all of these, and the floors the two modules ask for are numbers that live in
 # PROOF.md beside this file.
+# python3 is named here for Kodi's build rather than for a running Kodi: its
+# cmake/modules/FindPython.cmake asks cmake's find_package for Python3's
+# Development half, and this recipe's -dev package is what stages the headers and
+# libpython3.12.so into this sysroot. It is in RDEPENDS too, because the seat
+# carries /usr/lib/libpython3.12.so.1.0. The Python interface itself stays off
+# (see the switch above), so nothing here is linked against either half yet.
 DEPENDS = " \
     alsa-lib \
     bzip2 \
@@ -341,7 +348,8 @@ DEPENDS = " \
     zlib \
     gstreamer1.0 \
     gstreamer1.0-plugins-base \
-    gstreamer1.0-plugins-bad    python3 \
+    gstreamer1.0-plugins-bad \
+    python3 \
  \
 "
 
@@ -522,6 +530,42 @@ DEPENDS = " \
 # the panel at all - while the film still runs at its own speed, because the
 # feeding side is what holds it back. The hold is re-anchored after a pause, a
 # seek and a jump backwards, so nothing bursts to catch up.
+# Python support stays off, and it is off for a measured reason rather than by
+# omission - it is the reason `kodi-addons-youtube` cannot start on this seat:
+#
+#   CServiceAddonManager: starting plugin.video.youtube
+#   CServiceAddonManager: plugin.video.youtube failed to start
+#   CServiceAddonManager: starting service.xbmc.versioncheck
+#   CServiceAddonManager: service.xbmc.versioncheck failed to start
+#
+# The refusal carries no cause of its own, and the second pair belongs to Kodi's
+# own `service.xbmc.versioncheck`, unpacked from the pinned tree into
+# /usr/share/kodi/addons by this recipe's deb - so the fault is neither this
+# layer's copy of the plugin nor a dependency the board lacks. The shipped
+# binary answers the why: `readelf -d` on the r0.86 deb's kodi.bin (22 830 360
+# bytes) has no libpython among its DT_NEEDED entries. Python is not compiled
+# in, so no Python addon of any kind can start; the seat is not short of the
+# runtime half, because /usr/lib/libpython3.12.so.1.0 is there.
+#
+# The switch was tried, and its price measured. Kodi's cmake generates its
+# xbmc/xbmcaddon/xbmcgui/xbmcplugin/xbmcvfs bindings in
+# xbmc/interfaces/swig/CMakeLists.txt by running swig and then a Groovy script
+# on a JVM, and asks for that JVM itself; with -DENABLE_PYTHON=ON the configure
+# step dies exactly there:
+#
+#   CMake Error ... Could NOT find Java (missing: Java_JAVA_EXECUTABLE Runtime)
+#   Call Stack ... xbmc/interfaces/swig/CMakeLists.txt:33 (find_package)
+#
+# The same configure showed the second half of what the switch needs: its
+# find_package(Python3 COMPONENTS Development) answered out of the NATIVE
+# sysroot (recipe-sysroot-native/usr/include/python3.12, 3.12.12), so
+# PYTHON_PATH - the variable Kodi's cmake/modules/FindPython.cmake documents -
+# has to point at the target sysroot first. What this collection can and cannot
+# put behind the switch is tabulated in PROOF.md beside this file: swig 4.2.1 is
+# in meta, the Groovy and commons archives are live on mirrors.kodi.tv with the
+# SHA512s Kodi itself carries, and a JVM is nowhere - no java/openjdk/groovy
+# recipe among the collection's 6417, and none on the build host. PROOF.md also
+# records the four moves that would take it deliberately.
 EXTRA_OECMAKE = " \
     -DCORE_PLATFORM_NAME=wayland \
     -DAPP_RENDER_SYSTEM=gles \
