@@ -170,7 +170,7 @@ static void preferVulkanCapablePlatform()
     for (const QString &dir : pluginDirs) {
         if (QFile::exists(dir + QStringLiteral("/platforms/libqwayland-egl.so"))) {
             qputenv("QT_QPA_PLATFORM", "wayland-egl");
-            qInfo("vpu-player: platform plugin wayland-egl (can create a Vulkan instance)");
+            qInfo("kodi-gst-player: platform plugin wayland-egl (can create a Vulkan instance)");
             return;
         }
     }
@@ -200,7 +200,7 @@ static void useOpenGL(const QString &reason, bool fallback)
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGLRhi);
     g_graphicsApi = QStringLiteral("OpenGL");
     g_graphicsReason = reason;
-    qInfo("vpu-player: using OpenGL renderer (%s)%s", reason.toUtf8().constData(),
+    qInfo("kodi-gst-player: using OpenGL renderer (%s)%s", reason.toUtf8().constData(),
           fallback ? " - Vulkan was not usable" : "");
 }
 
@@ -209,7 +209,7 @@ static void useVulkan()
     QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
     g_graphicsApi = QStringLiteral("Vulkan");
     g_graphicsReason.clear();
-    qInfo("vpu-player: using Vulkan renderer");
+    qInfo("kodi-gst-player: using Vulkan renderer");
 }
 
 static void pickGraphicsApi()
@@ -296,7 +296,7 @@ public:
     // orphaned).
     Q_INVOKABLE void quit()
     {
-        qInfo("vpu-player: closing the search window");
+        qInfo("kodi-gst-player: closing the search window");
         stopPlayers();
         QCoreApplication::quit();
     }
@@ -383,7 +383,7 @@ static QStringList startupProblems()
     const QString low = renderer.toLower();
     if (low.contains("llvmpipe") || low.contains("softpipe") || low.contains("swiftshader")) {
         problems << QStringLiteral(
-            "Software rendering detected (%1). YtGst refuses to run without a "
+            "Software rendering detected (%1). kodi-gst-player refuses to run without a "
             "working GPU driver.")
                          .arg(renderer);
     }
@@ -431,7 +431,7 @@ static void preferUtf8CharacterType()
     if (setlocale(LC_CTYPE, "en_US.UTF-8") == nullptr)
         return;   // no UTF-8 locale in the image; nothing to switch to
     qputenv("LC_CTYPE", "en_US.UTF-8");
-    qInfo("vpu-player: character type was %s, using en_US.UTF-8", codeset.constData());
+    qInfo("kodi-gst-player: character type was %s, using en_US.UTF-8", codeset.constData());
 }
 
 int main(int argc, char *argv[])
@@ -538,7 +538,7 @@ int main(int argc, char *argv[])
     // transparent control panel floating over it. Kodi waits for this process,
     // so closing the panel (its ESC shortcut, its close button) is the hand-back.
     if (playFilePath.isEmpty()) {
-        qWarning("vpu-player: no film given (usage: vpu-player <film.mp4> "
+        qWarning("kodi-gst-player: no film given (usage: kodi-gst-player <film.mp4> "
                  "[--file <film.mp4>] [--title <name>])");
         fflush(nullptr);
         ::_exit(2);
@@ -550,7 +550,7 @@ int main(int argc, char *argv[])
         &app, []() { QCoreApplication::exit(-1); },
         Qt::QueuedConnection);
 
-    engine.loadFromModule(QStringLiteral("VpuPlayer"), QStringLiteral("PlayerWindow"));
+    engine.loadFromModule(QStringLiteral("KodiGstPlayer"), QStringLiteral("PlayerWindow"));
     if (!engine.rootObjects().isEmpty()) {
         QObject *root = engine.rootObjects().first();
         // The panel shows itself (and the picture's window first) once
@@ -569,8 +569,8 @@ int main(int argc, char *argv[])
         QTimer::singleShot(600, &app, [problems]() {
             QMessageBox *box = new QMessageBox(
                 QMessageBox::Warning,
-                QStringLiteral("YtGst – warning"),
-                QStringLiteral("YtGst detected problems that prevent "
+                QStringLiteral("kodi-gst-player - warning"),
+                QStringLiteral("kodi-gst-player detected problems that prevent "
                                "GPU-accelerated playback:"),
                 QMessageBox::Ok);
             box->setInformativeText(problems.join(QLatin1Char('\n')));

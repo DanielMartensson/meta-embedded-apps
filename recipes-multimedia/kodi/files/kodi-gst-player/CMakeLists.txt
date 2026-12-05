@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-# vpu-player: one film, the compositor's own window, and a control panel over it.
+# kodi-gst-player: one film, the compositor's own window, and a control panel over it.
 #
 # The source is YtGst's (qml/PlayerWindow.qml is that control panel, src/player.cpp
 # is that pipeline), kept in the shape the board measured: the picture is drawn by
@@ -12,7 +12,7 @@ cmake_minimum_required(VERSION 3.16)
 # one qtdemux hands out both the picture's pad and the sound's pad, so pause,
 # rate and a bar drag move both streams by construction.
 
-project(VpuPlayer VERSION 0.1 LANGUAGES CXX)
+project(KodiGstPlayer VERSION 0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,12 +46,12 @@ message(STATUS "Graphics backend: ${YTGST_DEFAULT_RENDERER}")
 
 qt_standard_project_setup(REQUIRES 6.8)
 
-qt_add_executable(vpu-player
+qt_add_executable(kodi-gst-player
     src/main.cpp
 )
 
-qt_add_qml_module(vpu-player
-    URI VpuPlayer
+qt_add_qml_module(kodi-gst-player
+    URI KodiGstPlayer
     VERSION 1.0
     QML_FILES
         qml/PlayerWindow.qml
@@ -60,11 +60,11 @@ qt_add_qml_module(vpu-player
         src/player.cpp
 )
 
-target_sources(vpu-player PRIVATE
+target_sources(kodi-gst-player PRIVATE
     src/player.h
 )
 
-target_link_libraries(vpu-player PRIVATE Qt6::Quick Qt6::Network Qt6::Widgets
+target_link_libraries(kodi-gst-player PRIVATE Qt6::Quick Qt6::Network Qt6::Widgets
     PkgConfig::GST)
 
 # --- Picture window embedding --------------------------------------------
@@ -78,8 +78,8 @@ target_link_libraries(vpu-player PRIVATE Qt6::Quick Qt6::Network Qt6::Widgets
 find_package(Qt6 QUIET COMPONENTS WaylandClient)
 pkg_check_modules(GST_WAYLAND QUIET IMPORTED_TARGET gstreamer-wayland-1.0)
 if(TARGET Qt6::WaylandClientPrivate AND GST_WAYLAND_FOUND)
-    target_compile_definitions(vpu-player PRIVATE YTGST_WAYLAND_EMBED)
-    target_link_libraries(vpu-player PRIVATE Qt6::WaylandClient Qt6::WaylandClientPrivate
+    target_compile_definitions(kodi-gst-player PRIVATE YTGST_WAYLAND_EMBED)
+    target_link_libraries(kodi-gst-player PRIVATE Qt6::WaylandClient Qt6::WaylandClientPrivate
         PkgConfig::GST_WAYLAND)
     message(STATUS "picture window embedding: enabled")
 else()
@@ -87,7 +87,7 @@ else()
         "(need Qt6::WaylandClientPrivate and gstreamer-wayland-1.0)")
 endif()
 
-target_compile_definitions(vpu-player PRIVATE
+target_compile_definitions(kodi-gst-player PRIVATE
     YTGST_VIDEO_DECODER="${YTGST_VIDEO_DECODER}"
     YTGST_AUDIO_SINK="${YTGST_AUDIO_SINK}"
     YTGST_DEFAULT_RENDERER="${YTGST_DEFAULT_RENDERER}"
@@ -96,10 +96,10 @@ target_compile_definitions(vpu-player PRIVATE
     YTGST_VAAPI_DRIVER=""
 )
 
-target_include_directories(vpu-player PRIVATE
+target_include_directories(kodi-gst-player PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-qt_finalize_executable(vpu-player)
+qt_finalize_executable(kodi-gst-player)
 
-install(TARGETS vpu-player RUNTIME DESTINATION bin)
+install(TARGETS kodi-gst-player RUNTIME DESTINATION bin)

@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls
-import VpuPlayer
+import KodiGstPlayer
 
 Window {
     id: playerWindow
@@ -143,7 +143,7 @@ Window {
         interval: 0
         onTriggered: {
             playerWindow.visible = true;
-            console.log("vpu-player panel: window", playerWindow.x, playerWindow.y,
+            console.log("kodi-gst-player panel: window", playerWindow.x, playerWindow.y,
                         playerWindow.width, playerWindow.height,
                         "scale", playerWindow.panelScale,
                         "film", playerWindow.outWidth, playerWindow.outHeight,
@@ -172,16 +172,46 @@ Window {
         id: chromeHideTimer
         interval: playerWindow.autoHideInterval
         // QtQuick's Timer has no "enabled" property, so the guard is in the
-        // handler: a film played for Kodi keeps its controls on screen until
-        // the film ends, where a hand rests on the bar between taps.
+        // handler: 0 turns the fade off. A film played for Kodi fades the same
+        // way the search player's panel does - the pointer has to be kept over
+        // the strip, or the strip comes back the moment it moves - and the
+        // controls stay hit-testable while faded, so a blind click still lands.
         onTriggered: {
-            if (playerWindow.autoHideInterval > 0 && !playerWindow.isLocal)
+            if (playerWindow.autoHideInterval > 0)
                 playerWindow.hideChrome();
         }
     }
 
+    // Is the pointer over the strip? A film's panel window is the size of the
+    // whole output, so "over the panel" cannot mean "over the window" there:
+    // the strip is the thing the pointer has to be over. mapFromItem carries
+    // the strip's offset and the panel scale, so this stays right at M, L and
+    // XL as well.
+    function pointerOverStrip(px, py) {
+        if (!chrome)
+            return false;
+        var p = chrome.mapFromItem(hoverArea, px, py);
+        return p.x >= 0 && p.x <= chrome.width && p.y >= 0 && p.y <= chrome.height;
+    }
+
+    // One reading of the pointer, used by every hover event the window gets:
+    // over the strip keeps the controls, anywhere else restarts the countdown
+    // so the strip goes away 5 s after the pointer left it - and 5 s of a still
+    // pointer anywhere goes away the same way, the timer counting from the last
+    // move.
+    function notePointerMotion() {
+        if (pointerOverStrip(hoverArea.mouseX, hoverArea.mouseY))
+            revealChrome();
+        else
+            scheduleHide();
+    }
+
     function revealChrome() {
-        chromeHideTimer.stop();
+        // The countdown restarts rather than stops: the strip stays while the
+        // pointer is moving, and 5 s of a still hand fades it out wherever that
+        // hand happens to be - which is what the search player's panel has always
+        // done, and what was asked for over a film.
+        chromeHideTimer.restart();
         if (!chromeVisible) {
             chromeVisible = true;
             chromeFade.to = 1.0;
@@ -291,13 +321,12 @@ Window {
         z: 20
         hoverEnabled: true
         acceptedButtons: Qt.NoButton
-        onContainsMouseChanged: {
-            if (containsMouse)
-                playerWindow.revealChrome();
-            else
-                playerWindow.scheduleHide();
-        }
-        onPositionChanged: playerWindow.revealChrome()
+        // containsMouse is about the window, and for a film the window is the
+        // whole output, so the strip is tested by hand. mouseX/mouseY change with
+        // the pointer wherever it goes, which is the "the hand moved at all" half.
+        onContainsMouseChanged: playerWindow.notePointerMotion()
+        onMouseXChanged: playerWindow.notePointerMotion()
+        onMouseYChanged: playerWindow.notePointerMotion()
     }
 
     // ------------------------------------------------------------------
@@ -527,8 +556,11 @@ Window {
     // Resolution (Auto + available)
     Rectangle {
         id: resolutionButton
-        // A file on the disk is one resolution: there is nothing to choose.
-        visible: !playerWindow.isLocal
+        // A file on the disk is one resolution: there is nothing to choose. It stays
+        // in the row and is drawn the way a disabled control looks - grey and see-
+        // through, and a press does nothing - because taking it out of the row left a
+        // hole the user read as a mistake between the buttons that still work.
+        opacity: playerWindow.isLocal ? 0.4 : 1.0
         width: Math.max(52, resolutionText.implicitWidth + 22)
         height: 40
         radius: 20
@@ -553,6 +585,7 @@ Window {
         MouseArea {
             id: resolutionButtonMouse
             anchors.fill: parent
+            enabled: !playerWindow.isLocal
             cursorShape: Qt.PointingHandCursor
             onClicked: resolutionMenu.open()
         }
@@ -640,6 +673,15 @@ Window {
     // window itself changes its visibility state in reaction.
     Rectangle {
         id: fullscreenButton
+        // The film's window is the application's own window and, for a film on
+        // the disk, it is already the size of the whole output (see the width/
+        // height lines at the top of this file), so there is no "go fullscreen"
+        // left to do: the button only flips a state nothing acts on. Measured on
+        // the seat, where a press changed nothing at all. It stays in the row and is
+        // drawn the way a disabled control looks - grey and see-through, and a press
+        // does nothing - because leaving it out left a hole between the buttons that
+        // still work, and that hole read as a mistake.
+        opacity: playerWindow.isLocal ? 0.4 : 1.0
         width: 40
         height: 40
         radius: 20
@@ -688,6 +730,7 @@ Window {
         MouseArea {
             id: fullscreenButtonMouse
             anchors.fill: parent
+            enabled: !playerWindow.isLocal
             cursorShape: Qt.PointingHandCursor
             onClicked: player.toggleFullscreen()
         }
@@ -696,8 +739,9 @@ Window {
     // Download (click starts, click again cancels)
     Rectangle {
         id: downloadButton
-        // The film is already here, so there is nothing to download.
-        visible: !playerWindow.isLocal
+        // The film is already here, so there is nothing to download. Drawn greyed
+        // and unclickable rather than left out, so the row stays continuous.
+        opacity: playerWindow.isLocal ? 0.4 : 1.0
         width: 40
         height: 40
         radius: 20
@@ -741,6 +785,7 @@ Window {
         MouseArea {
             id: downloadButtonMouse
             anchors.fill: parent
+            enabled: !playerWindow.isLocal
             cursorShape: Qt.PointingHandCursor
             onClicked: player.download()
         }
@@ -1089,10 +1134,14 @@ Window {
         }
         chrome.parent = panelRoot;
         subtitleBox.parent = panelRoot;
-        console.log("YtGst panel built:", playerWindow.width, playerWindow.height,
+        console.log("panel built:", playerWindow.width, playerWindow.height,
                     "root", panelRoot.width, panelRoot.height,
                     "chrome", chrome.width, chrome.height,
                     "items", chrome.children.length);
+        // The countdown starts with the panel: a film watched by a hand that
+        // never moves still fades the strip out at 5 s, and any move of the
+        // pointer brings it back.
+        chromeHideTimer.start();
     }
 
     // ------------------------------------------------------------------
@@ -1136,7 +1185,7 @@ Window {
     // Wayland surface, which the board's Vulkan driver does not survive - so
     // closing the picture ends the process that owns it.
     function closePlayer() {
-        console.log("vpu-player: closing the player");
+        console.log("kodi-gst-player: closing the player");
         player.stop();
         videoId = "";
         filePath = "";
