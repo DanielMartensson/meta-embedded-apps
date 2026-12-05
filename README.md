@@ -22,18 +22,6 @@ meant to be read from.
 | kodi-gst-player | `recipes-multimedia/kodi/kodi-gst-player.bb` | none of its own: this layer's fork of YtGst, kept in the Kodi recipe's `files/kodi-gst-player` tree | installed: `kodi-gst-player` | the film player Kodi calls: it opens the file Kodi hands over on `/dev/video5` with `v4l2slh264dec`, draws the YtGst control panel over the picture and hands ESC back to Kodi when the film closes |
 | Kodi's YouTube plugin | `recipes-multimedia/kodi/kodi-addons-youtube.bb` | [anxdpanic/plugin.video.youtube](https://github.com/anxdpanic/plugin.video.youtube) plus the repo's own `script.module.*` zips from `mirrors.kodi.tv` | installed | the search front end whose film then leaves Kodi for the panel app; one patch drops the plugin's import of a binary addon this board has no build of |
 
-### Media payloads
-
-The film that makes the player above a proof rather than an installation: a
-1080p H.264 master is what shows the decode route carries a real picture to
-this board's panel at the seat's own 1920x1080. **The film is that example and
-nothing more** - it is not part of the seat's shelf, and what the seat-side
-proof needs of it is a slice, relayed and then deleted.
-
-| Payload | Recipe | Upstream pin | How it gets to the seat | What it is |
-| --- | --- | --- | --- | --- |
-| Big Buck Bunny 1080p | `recipes-multimedia/bigbuckbunny/bigbuckbunny.bb` | [download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_1080p_h264.mov.zip](https://download.blender.org/peach/bigbuckbunny_movies/big_buck_bunny_1080p_h264.mov.zip), pinned to its sha256 | the member is relayed to `/gamedata/media`, never `dpkg -i` | the Blender Foundation's open film, one file, licensed CC BY 3.0 and pinned as a `LicenseRef` in the recipe |
-
 ### Bundled dependencies
 
 Additional recipes shipped in this layer because one of the applications above
@@ -73,7 +61,6 @@ on this board.
 | Kodi | 18 of the 19 patch files in `recipes-multimedia/kodi/files/` | 0001-0004 are places where Kodi 21.3 assumes the machine running its build is the machine the build is for; 0019-0032 came with the GStreamer-codec round this name used to sit on and are still applied, so the film-window plumbing they add is carried rather than used - dropping them is a round of its own, measured by rebuilding and looking at the panel again; `0022` sits beside them unapplied; 0033 puts the fullscreen answer back, so a Kodi started with `-fs` draws no title bar and no border - measured: `decorations active: false` and one sub-surface where the bar made five |
 | kodi-gst-player | none from upstream: the fork's own tree is what is installed | the panel and the pipeline are this layer's, and the two switches that matter are `-DYTGST_VIDEO_DECODER=v4l2slh264dec` and `-DYTGST_AUDIO_SINK=pulsesink` |
 | Kodi's YouTube plugin | one file | 0001 drops the plugin's `inputstream.adaptive` import, which this board has no build of: the repo lists that addon at 21.5.25 with no asset for this platform, so Kodi calls the dependency unsatisfiable and refuses the install |
-| Big Buck Bunny | one file, not a patch: `files/LICENSE.txt` | the CC BY 3.0 note the recipe's `LicenseRef` checksums against; the film carries no license file of its own |
 
 ## Dependencies
 
@@ -110,9 +97,9 @@ Add the layer to `BBLAYERS` and build the applications:
 bitbake litecord nanobrowser ytgst
 ```
 
-The film and the payload that puts it on the panel build together: the film is relayed as a file rather than installed, and what plays it is Kodi's own panel app beside the Kodi recipe
+The player Kodi hands a film to builds beside Kodi's own recipe:
 ```bash
-bitbake bigbuckbunny kodi-gst-player
+bitbake kodi-gst-player
 ```
 
 Kodi builds with its two host build tools beside it, and they are not installed on the seat: they run on the build host while Kodi is built. It asks the OS layer for nothing new underneath
@@ -138,14 +125,7 @@ reboot is needed. This board's build host cannot ssh to the seat, so the deb is
 relayed through the local machine. Seat-side records live in
 `layers/meta-watermelon-wine`.
 
-The film is the exception, and the reason is space rather than licence: its deb
-unpacks the whole 1080p master into `/usr/share`, against a rootfs that has
-kilobytes of room left rather than megabytes, so `dpkg -i` of that deb is not
-attempted at all. The member is relayed as the file it already is, to the seat's
-own writable `/gamedata` mount, and verified there against the member's sha256 -
-the numbers of both ends are in
-[`recipes-multimedia/bigbuckbunny/PROOF.md`](recipes-multimedia/bigbuckbunny/PROOF.md).
-Kodi's deb and the panel app's deb do go through `dpkg -i`, and the seat's
+Kodi's deb and the panel app's deb go through `dpkg -i`, and the seat's
 package database says so once they are in.
 
 ## Where the details live
@@ -155,7 +135,6 @@ package database says so once they are in.
 | `recipes-connectivity/litecord/README.md` + `PROOF.md` | README: how to load the deb and run the client on the seat. PROOF: the pin, the 963 vendored crates and their sha256, the six answers the build gave, the two patches and what each was for, and what the seat says about the installed binary |
 | `recipes-connectivity/nanobrowser/README.md` | how to drive the browser on the seat, its switches as the installed binary answers them, and the OpenGL-against-Vulkan page timings |
 | `recipes-multimedia/ytgst/README.md` | how to drive the YouTube client, its `YTGST_*` switches, what its window and subsurface are, and the panel timings that made OpenGL the shipped renderer |
-| `recipes-multimedia/bigbuckbunny/README.md` + `PROOF.md` | README: what the film is for and how the decode route is proved on the seat. PROOF: the carrier's and the member's sizes and sha256s, the CC BY 3.0 note, and the two build answers the payload needed |
 | `recipes-multimedia/kodi/README.md` + `PROOF.md` | README: how to build Kodi and run it on the seat, what its playlist home is, what its control channel answers and which spelling of a settings override takes effect. PROOF: why the pin is a release line rather than the newest tag, the five build-dependency tarballs, the four patch mechanisms, the three build-host tools Kodi runs during its build, the debs, the rebuilt ffmpeg halves this board's OS layer supplies, the seat install against its own package set and the measured IPTV legs |
 
 Where an application of this layer was measured, its numbers now live in a `PROOF.md`
