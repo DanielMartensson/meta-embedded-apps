@@ -1,39 +1,25 @@
 # meta-embedded-apps
 
-Yocto meta-layer for embedded applications. This repo
-is organized as **one branch per Yocto release**; each branch contains the full
-meta-layer for that release series. `main` is only the index.
+Yocto meta-layer for the applications that run on the seat. One branch per
+Yocto release, and each branch carries the whole layer for that release - this
+page is only the index of what each branch holds.
 
 ## Branches
 
-| Branch | Status | Contents |
+| Branch | Yocto | What it contains |
 | --- | --- | --- |
-| `main` | Index only | This landing page |
-| `scarthgap` | Active | Meta-layer for Yocto `scarthgap` |
-| `wrynose` | Active | Meta-layer for Yocto `wrynose` |
-| *(next release)* | — | New release branches are added here following the same naming |
+| `main` | - | this index |
+| `scarthgap` | 5.0 LTS | Kodi 21.3 with its own film player (`kodi-gst-player`: 1080p60 H.264 decoded on the VPU, YtGst's control panel over the picture, ESC back to Kodi), the YouTube addon, YtGst, NanoBrowser, Litecord, Abiword, the 1080p60 test film, and the recipes each of them needs |
+| `wrynose` | `wrynose` | the application set it was branched with: Discordo, NanoBrowser, YtGst, VLC and the 1080p film payload |
+| *(next release)* | - | new release branches follow the same naming |
 
-## Applications
-
-| Application | Description | Recipe | Branch |
-| --- | --- | --- | --- |
-| **Discordo** | Terminal Discord client, written in Go, with its 21 dependencies vendored | `recipes-apps/discordo` | `scarthgap`,`wrynose`  |
-| **NanoBrowser** | Minimal QtWebEngine/QML browser | `recipes-apps/nanobrowser` | `scarthgap`,`wrynose` |
-| **YtGst** | YouTube client on GStreamer + yt-dlp (V4L2 hardware decode) | `recipes-apps/ytgst` | `scarthgap`,`wrynose` |
-
-Dependency recipes (GStreamer, Qt 6, yt-dlp etc.) live alongside the
-applications in each branch. The games and the CloudMatch clients are not in
-this layer at all: they live in the sibling layer
-[meta-good-old-games](https://github.com/DanielMartensson/meta-good-old-games),
-and that layer's index page is where the games and their screen dumps are
-listed.
-
-## Quick start example
-
-Assume that you want to use the `scarthgap` branch.
+## Use a branch
 
 ```bash
 git checkout scarthgap
 ```
 
-Then follow the build instructions in that branch's `README.md`.
+Then follow the build and install instructions in that branch's `README.md`.
+
+The games and the CloudMatch clients are not here: they live in the sibling
+layer [meta-good-old-games](https://github.com/DanielMartensson/meta-good-old-games).
