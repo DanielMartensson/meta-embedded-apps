@@ -17,7 +17,7 @@ SRC_URI[sha256sum] = "7c490e46f0a6143f84d5c7e3fed246f34486ad70cd55f162c792827607
 
 S = "${WORKDIR}/AbiWord-release-${PV}"
 
-inherit autotools pkgconfig
+inherit autotools pkgconfig mime-xdg
 
 DEPENDS = "gtk+3 glib-2.0 libxml2 libxslt fribidi libjpeg-turbo libpng zlib boost libgsf wv"
 DEPENDS += "pango cairo librsvg"
@@ -25,6 +25,12 @@ DEPENDS += "gettext-native intltool-native pkgconfig-native autoconf-archive-nat
 # src/wp/main/gtk/ folds the icons and menus into abi-resources.c with
 # glib-compile-resources, a tool from the native glib.
 DEPENDS += "glib-2.0-native"
+
+# mime-xdg.bbclass adds this to DEPENDS itself, but this recipe assigns DEPENDS
+# with a plain = below its inherit line, which overwrites what the class put there -
+# do_package_qa then saw the runtime dependency the class installs without the build
+# dependency behind it ([build-deps]), so it is named here.
+DEPENDS += "desktop-file-utils"
 
 # The spell checker wants enchant, which OpenEmbedded no longer carries. Every
 # other optional plug-in wants a library of its own (ical, redland/rasqal,
@@ -88,8 +94,24 @@ RDEPENDS:${PN} = "gtk+3 libgsf wv"
 # desktop entry's metadata is /usr/share/appdata/abiword.appdata.xml. All of it
 # is read at run time by the word processor itself, so it all belongs to the
 # one package the seat installs.
+# One more runtime file, measured from do_package_qa: AbiWord installs exactly one
+# library, and it is a bare ELF named libabiword-3.0.so with no versioned file and
+# no symlink beside it, so the default split - which sends ${libdir}/*.so to the
+# -dev package - left a live ELF inside abiword-dev (QA dev-elf) and made the word
+# processor rdepend on abiword-dev (QA dev-deps). The library is what the binary
+# dlopens at run time, so ${PN} claims it; the -dev package keeps only the headers.
 FILES:${PN} += "" \
+    ${libdir}/libabiword-3.0.so \
     ${datadir}/abiword-*/ \
     ${datadir}/icons/hicolor/ \
     ${datadir}/appdata/ \
 ""
+
+# The claim above is not enough on its own, measured with bitbake -e: the -dev
+# package matches AbiWord's library through its own pattern
+# ${libdir}/lib*${SOLIBSDEV}, and the -dev patterns win, so the ELF stayed inside
+# abiword-dev (QA dev-elf) and the word processor ended up rdepending on abiword-dev
+# (QA dev-deps). Taking that pattern out of the -dev package is what moves the file.
+# Nothing else lives directly in ${libdir}, and the plug-ins are below it in
+# ${libdir}/abiword-3.0/, which that pattern never matched anyway.
+FILES:${PN}-dev:remove = "${libdir}/lib*${SOLIBSDEV}"
