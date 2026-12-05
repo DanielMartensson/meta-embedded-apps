@@ -18,26 +18,32 @@ SRCREV = "332dd878a058d989b777aaa8d3285be3dbeebb40"
 PV = "1.4.0"
 
 # PKGR: pinned, like every other recipe in this layer, so the deb version
-# stays comparable across rebuilds.
-PKGR = "r0.01"
+# stays comparable across rebuilds. r0.02: the vendored crate archive is gone
+# and the crates are fetched instead, so the deb's own content is unchanged
+# while the recipe's source list is not.
+PKGR = "r0.02"
 
 S = "${WORKDIR}/git"
 
-# The 963 crates this lock file resolves to are vendored into the recipe as
-# one tarball, the same way discordo_git.bb carries its 21 go modules: bitbake
+# The 963 crates this lock file resolves to are fetched, not carried: bitbake
 # runs do_compile in a sandbox without network, and a cargo build that fetches
-# its dependencies dies there. The tarball was made by running
-# `cargo vendor --locked` once at SRCREV with the layer's own
-# tmp-glibc/rust-1.89.0-host toolchain, into a directory of its own - upstream
-# ships a vendor/ of its own holding two patched Slint crates, which would
-# otherwise be stomped on - and then tarred with fixed mode, owner and mtime
-# so a rebuild does not churn the layer. vendor-config.toml is the source
-# replacement that cargo printed with it, and points at that directory.
+# its dependencies dies there - so the fetch belongs to do_configure, where the
+# class's CARGO_HOME is one directory of this recipe's own
+# (`export CARGO_HOME = "${COMPATIBLE_PACKDIR}/cargo_home"`), which do_compile
+# then reads with --offline. Upstream ships a vendor/ of its own holding two
+# patched Slint crates, which is why nothing here writes into that name.
+#
+# A tarball of `cargo vendor --locked` output used to sit in files/ instead, and
+# it cannot: 171 MB, against GitHub's 100 MB limit for a pushed file, and the bulk
+# of it is crates this board never compiles - measured out of the archive itself,
+# windows-0.54.0 is 146609567 bytes, windows-0.58.0 122827730, `windows` 114291591,
+# winapi-x86_64-pc-windows-gnu 53322156, winapi-i686-pc-windows-gnu 51092526 and
+# the five windows-sys versions 116842658 between them, all of it Windows-only. The
+# archive is kept on the build host at ~/scratch/litecord-vendor-1.4.0.tar.gz in case
+# a no-network build of this client is wanted again; the recipe no longer asks for it.
 SRC_URI += " \
     file://0001-leave-every-x11-library-out-of-the-seat-s-build.patch \
     file://0002-drop-the-system-tray-icon-which-is-x11-task-bar-code.patch \
-    file://litecord-vendor-1.4.0.tar.gz \
-    file://vendor-config.toml \
 "
 
 # The layer's own Rust: meta-rust-bin carries pre-built toolchains, and the
@@ -87,44 +93,39 @@ DEPENDS = " \
     pkgconfig-native \
 "
 
-# Where cargo finds vendored sources is a matter of *where it is run from*,
-# not where the manifest is: this class runs cargo with --manifest-path from the
-# build directory, so a `.cargo/config.toml` beside Cargo.toml is never read,
-# and the first build answered "no matching package named `aes-gcm` found,
-# location searched: crates.io index". The config that is always read is the one
-# in CARGO_HOME, which this class moves to the task's own directory, so it goes
-# there - and since it is no longer beside the tree it names, the path is written
-# absolute. Both spellings of the unpack location are tried because the name of
-# that directory moved between Yocto releases.
+# What the crates are fetched into, and where the compile then reads them: the
+# class sets `export CARGO_HOME = "${COMPATIBLE_PACKDIR}/cargo_home"`, one directory
+# of this recipe's own, shared by do_configure and do_compile, so a fetch in the first
+# is visible to the --offline compile without any source replacement written down. A
+# `.cargo/config.toml` beside the tree would not have been read at all: this class runs
+# cargo with --manifest-path from the build directory.
 do_configure:append() {
-    VDIR="$(ls -d ${UNPACKDIR}/vendor-deps 2>/dev/null || ls -d ${WORKDIR}/vendor-deps)"
-    bbnote "vendored crates at: $VDIR"
-    mkdir -p "${CARGO_HOME}" "${S}/.cargo"
-    cat > "${CARGO_HOME}/config.toml" <<EOF
-[source.crates-io]
-replace-with = "vendored-sources"
-
-[source.vendored-sources]
-directory = "$VDIR"
-EOF
-    cp "${CARGO_HOME}/config.toml" "${S}/.cargo/config.toml" 2>/dev/null || true
-    ln -snf "$VDIR" "${S}/vendor-deps"
+    mkdir -p "${CARGO_HOME}"
+    # The one place in this recipe allowed to reach the network, and the only
+    # reason it may: CARGO_HOME below is this recipe's own directory, so what
+    # lands here is what the --offline compile reads. The patched manifests
+    # changed features, so the lock is refreshed as part of this fetch rather
+    # than against the old vendored tree.
+    cargo fetch --manifest-path ${S}/Cargo.toml
+    bbnote "crates in CARGO_HOME: $(find "${CARGO_HOME}/registry/src" -maxdepth 3 -name Cargo.toml 2>/dev/null | wc -l)"
 }
 
 # The patch changes features, and features change which crates the graph
 # resolves to - tray-icon's gtk/libxdo half disappears with it - so upstream's
 # Cargo.lock no longer matches the manifests and cargo refuses to build:
 # "the lock file needs to be updated but --locked was passed". The refresh runs
-# offline, which is also the proof that the vendored tree covers the reduced
-# graph: nothing here can reach a network, so a crate missing from the tarball
-# fails at once instead of being downloaded.
+# offline, one step behind the fetch, which is what makes it a proof rather than
+# a formality: nothing here can reach a network, so a crate the reduced graph
+# needs and the fetch did not bring fails at once.
 do_configure:append() {
     cargo generate-lockfile --offline --manifest-path ${S}/Cargo.toml
     bbnote "lock entries after the patch: $(grep -c 'name = \"' ${S}/Cargo.lock)"
 }
 
-# Provable no-network build: the crates are vendored and every cargo call here
-# runs --offline, so no fetcher other than bitbake's own is ever consulted.
+# No network after do_configure: the crates land in CARGO_HOME there and every
+# cargo call from do_configure on runs --offline, so the compile reads only what
+# is already on disk - which is also the proof that the fetch covered the graph
+# the two patches reduce: a crate missing from CARGO_HOME fails at once.
 EXTRA_CARGO_FLAGS = "--offline"
 
 # Upstream's Cargo.toml declares six more targets than the client: test_nvenc,
@@ -164,6 +165,9 @@ FILES:${PN} = "${bindir}/litecord"
 FILES:${PN}-dev = ""
 FILES:${PN}-dbg = "${bindir}/.debug/litecord"
 
-# The vendor tarball is 171 MB of crate sources. Upstream's Cargo.lock has 966
-# entries and the tarball carries the 963 that this build resolves to; the
-# three it does not are Windows-only and were skipped by cargo vendor itself.
+# What this resolves to, counted off a build: upstream's Cargo.lock has 966 entries
+# and the fetch brings the 963 this build's graph reaches. Windows-only crates are
+# part of that graph - `windows`, the five `windows-sys` versions and the two `winapi`
+# packages are named by upstream's own manifests - so they are fetched and never
+# compiled for this target: fetching them costs a build minute, committing them cost
+# 171 MB and a push GitHub refused outright.

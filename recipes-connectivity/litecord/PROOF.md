@@ -19,25 +19,30 @@ own window on the panel.
 | lock file | `Cargo.lock`, 966 package entries, 10357 lines |
 | upstream's own patches | `vendor/i-slint-core` and `vendor/i-slint-backend-winit`: two Slint crates Litecord carries fixed copies of, both about animations that redraw forever |
 
-## The crates, vendored
+## The crates, fetched
 
-bitbake runs `do_compile` in a sandbox without network, and a cargo build that
-fetches dies there, so the graph is carried in the recipe - the same decision
-the terminal client's recipe made with its 21 go modules.
+bitbake runs `do_compile` in a sandbox without network, so the fetch belongs to
+`do_configure`, where network is still there - and it goes into the class's own
+`CARGO_HOME`, one directory of the recipe's own
+(`export CARGO_HOME = "${COMPATIBLE_PACKDIR}/cargo_home"`), which `do_compile`
+then reads with `--offline`. Nothing is written beside the manifest: `cargo_bin`
+runs cargo with `--manifest-path` from the build directory, so a
+`.cargo/config.toml` beside `Cargo.toml` is never read at all.
 
 | | |
 | --- | --- |
-| made by | `cargo vendor --locked` at the tag, with this collection's own `tmp-glibc/rust-1.89.0-host` (`cargo 1.89.0`, `rustc 1.89.0`) |
-| crates vendored | **963** directories against 966 lock entries: three are Windows-only and `cargo vendor` skips them itself |
-| tree | 1.4 GB unpacked, **171 405 886 bytes** tarball |
-| sha256 | `2da4c34b360ad2185c37a58776b228a7f01feda66dd1d5b30c072b4ee57939b9` |
-| tar metadata | `--owner=0 --group=0 --numeric-owner --mtime=2026-01-01T00:00:00`, so a rebuild does not churn the layer |
-| unpacked into | `vendor-deps`, a directory of its own, because upstream ships its **own** `vendor/` |
-| the build's own toolchain | `rustc 1.98.1`, `cargo 1.98.1` from `meta-rust-bin` - newer than the one that made the tarball, and the tarball carries sources, not binaries |
+| fetched from | crates.io, by `cargo fetch --manifest-path ${S}/Cargo.toml` in `do_configure` |
+| fetched into | the class's `CARGO_HOME`, `${COMPATIBLE_PACKDIR}/cargo_home`, one directory per recipe |
+| what pins them | upstream's `Cargo.lock` at SRCREV - 966 package entries, 10357 lines - whose own per-package `hash` cargo verifies |
+| crates fetched | **963** crate sources, the graph this build reaches; the Windows-only edges upstream's manifests name are fetched too and never compiled here |
+| offline after that | every cargo call from `do_configure:append` on runs `--offline`, and the offline `cargo generate-lockfile` beside it fails at once if a crate the reduced graph needs is missing |
+| what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **171 405 886 bytes**, sha256 `2da4c34b360ad2185c37a58776b228a7f01feda66dd1d5b30c072b4ee57939b9` - out of git, because GitHub refused a push carrying it: `File ... is 163.47 MB; this exceeds GitHub's file size limit of 100.00 MB` |
+| why it was that big | measured out of the archive: windows-0.54.0 146609567 B, windows-0.58.0 122827730, `windows` 114291591, winapi-x86_64-pc-windows-gnu 53322156, winapi-i686-pc-windows-gnu 51092526, five windows-sys 116842658 between them - crates upstream's manifests name and this target never compiles |
+| where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all |ot binaries |
 
-Every cargo call in the recipe runs `--offline`, so the vendored tree covering
-the patched graph is proved rather than assumed: a crate missing from the
-tarball fails at once instead of being downloaded.
+Every cargo call in the recipe runs `--offline`, so the fetched tree covering the
+patched graph is proved rather than assumed: the offline lock refresh fails at
+once if a crate the reduced graph needs is not already in `CARGO_HOME`.
 
 ## The four answers the build gave
 
@@ -46,8 +51,9 @@ crates.io index`.** The source replacement was in a `.cargo/config.toml` beside
 `Cargo.toml` and cargo never read it: `cargo_bin` invokes cargo with
 `--manifest-path`, from the build directory, and cargo discovers that config
 from the directory it is *run in*. The config that is always read is the one
-under `CARGO_HOME`, which this class moves into the task's own directory, so
-the replacement goes there and its `directory` is written as an absolute path.
+under `CARGO_HOME`, which this class moves into the task's own directory - and
+that is also why the crates are fetched there now, rather than from a tarball
+unpacked beside the tree.
 
 **2. all 963 crates compiled, then `rust-lld: error: unable to find library
 -lxcb`.** Patch 0001 takes winit's X11 back end out: Litecord's own `winit =
@@ -95,7 +101,7 @@ a disabled renderer - and, measured below, the binary never asks for it.
 | 5 | 223 | `-lxcb` alone, no `-lxdo`: tray removal had worked |
 | final | 370 | clean, 0 errors, 0 warnings; `litecord_1.4.0-r0.01_arm64.deb` |
 
-## What each build dependency answers, read off the vendored tree
+## What each build dependency answers, read off the fetched tree
 
 | name in `DEPENDS` | which crates asked | where that came from |
 | --- | --- | --- |

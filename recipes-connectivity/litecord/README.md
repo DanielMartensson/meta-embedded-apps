@@ -6,7 +6,7 @@
 bitbake litecord
 ```
 
-`litecord_1.4.0-r0.01_arm64.deb` lands in `tmp-glibc/deploy/deb/cortexa35/`,
+`litecord_1.4.0-r0.02_arm64.deb` lands in `tmp-glibc/deploy/deb/cortexa35/`,
 15 055 124 bytes, next to a `-dbg` of 124 MB that stays on the build host and a
 1 216-byte empty `-dev`. One deb is all the seat needs: `readelf -d` of the
 installed binary names eight libraries - `libstdc++.so.6`, `libfontconfig.so.1`,
@@ -18,23 +18,25 @@ really references.
 
 ```
 scp -i ~/.ssh/id_rsa_ubuntu ubuntu@192.168.1.35:'.../cortexa35/litecord_*.deb' ./
-scp litecord_1.4.0-r0.01_arm64.deb root@192.168.1.33:/tmp/
-ssh root@192.168.1.33 'dpkg -i /tmp/litecord_1.4.0-r0.01_arm64.deb'
+scp litecord_1.4.0-r0.02_arm64.deb root@192.168.1.33:/tmp/
+ssh root@192.168.1.33 'dpkg -i /tmp/litecord_1.4.0-r0.02_arm64.deb'
 ```
 
 The host cannot reach the seat, so the deb goes host → here → seat, one hop at
 a time. `df -h /` on the seat reads 839 M free before the install; the installed
 binary is 61 MB.
 
-The recipe builds from a pinned tag plus one tarball and needs no network at
-`do_compile`, the same way the terminal client it replaces did: the 963 crates
-`Cargo.lock` resolves to are vendored into `files/litecord-vendor-1.4.0.tar.gz`
-(sha256 `2da4c34b360ad2185c37a58776b228a7f01feda66dd1d5b30c072b4ee57939b9`),
-made by `cargo vendor --locked` at the tag, and the source replacement that
-`cargo vendor` prints is installed as cargo's config - in `CARGO_HOME`, not
-beside the manifest, for the reason PROOF.md gives. Two patches take the X11
-window and tray halves of the dependency graph out; PROOF.md records what each
-was answering.
+The recipe builds from a pinned tag and fetches its crates once, in
+`do_configure`, where bitbake still has network: the 963 crate sources
+`Cargo.lock` resolves to land in the class's own `CARGO_HOME`, a directory of
+the recipe's own, and every cargo call after that runs `--offline` - so
+`do_compile` still reads only what is already on disk. A 171 MB vendor tarball
+used to sit in `files/` instead, and GitHub refused a push that carried it
+(100 MB is the limit for one pushed file); the bulk of that archive was
+Windows-only crates this board never compiles, measured in PROOF.md, which also
+says where the archive is kept for a build with no network at all. Two patches
+take the X11 window and tray halves of the dependency graph out; PROOF.md
+records what each was answering.
 
 ## Use it
 
@@ -77,13 +79,11 @@ takes it off a seat that still has it.
 ## Files
 
 ```
-litecord_git.bb   the recipe: the v1.4.0 tag, the vendored crates, cargo_bin, the two patches
+litecord_git.bb   the recipe: the v1.4.0 tag, the crates fetched in do_configure, cargo_bin, the two patches
 files/0001-leave-every-x11-library-out-of-the-seat-s-build.patch
 files/0002-drop-the-system-tray-icon-which-is-x11-task-bar-code.patch
-files/litecord-vendor-1.4.0.tar.gz   963 crate sources, 171 MB, fixed mode and mtime
-files/vendor-config.toml   the source replacement cargo vendor prints
 README.md         this file: load and use
-PROOF.md          the pin, the vendor tree, the build's answers, the seat run
+PROOF.md          the pin, the fetched crates, the build's answers, the seat run
 ```
 
 Two `.bbappend` pairs stand beside this recipe in `recipes-graphics/`: they
