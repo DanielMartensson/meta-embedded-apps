@@ -7,6 +7,15 @@ layer does not build, so the addon.xml dependency on it is dropped here (see the
 patch) - with the dependency in place Kodi refuses to enable the plugin at all, \
 and the plugin's own default for that path (kodion.video.quality.isa) is off, so \
 nothing reaches for the missing demuxer."
+
+# Measured on the seat, and the reason this plugin sits installed but idle: Kodi
+# reads its addon.xml, finds every import satisfied, and then refuses it with
+# `plugin.video.youtube failed to start` - the same line it puts against its own
+# bundled service.xbmc.versioncheck. The cause lives in the Kodi recipe beside
+# this file: Kodi is built with -DENABLE_PYTHON=OFF, so there is no embedded
+# Python for any plugin to run on, and nothing in this recipe can answer that.
+# PROOF.md beside this file carries the log, the readelf that shows the binary
+# is not linked to libpython, and what turning the switch on would take.
 HOMEPAGE = "https://github.com/anxdpanic/plugin.video.youtube"
 LICENSE = "GPL-2.0-only & Apache-2.0 & MPL-2.0 & LGPL-2.1-only & BSD-3-Clause & MIT"
 LIC_FILES_CHKSUM = " \
@@ -34,6 +43,15 @@ SRC_URI[chardet.sha256sum] = "d5010fc55a9523d86a306ae9e6a8dea0e3248fe079b9ed3728
 SRC_URI[idna.sha256sum] = "c4ff34dbfab2736e9214a374d331bd6f558d8b3fea8eb7902e210749509242b3"
 SRC_URI[urllib3.sha256sum] = "740b2d63bb50eee9fb35f01c567ec8d3588c5bbd548e2b8d280932be30d82f53"
 
+# PKGR pinned, as the rest of this layer pins: the deb has to sort above what
+# this NAME already carries on the seat, or bitbake fails its version-going-
+# backwards QA check and dpkg -i there would refuse rather than replace. The
+# recipe rode the implicit r0 until this round, which changes what the package
+# contains rather than what it fetches: the copied addon trees are chowned to
+# root, so the seat reads root-owned addon files like every other package
+# instead of the build host's own uid.
+PKGR = "r0.1"
+
 S = "${WORKDIR}"
 
 inherit allarch
@@ -49,6 +67,11 @@ do_install() {
                  script.module.idna script.module.urllib3; do
         cp -a ${WORKDIR}/${addon} ${D}${nonarch_libdir}/kodi/addons/
     done
+    # cp -a keeps the build host's own uid on every copied file, and nothing here
+    # is compiled, so the whole tree would otherwise ship owned by the uid the
+    # build ran under: the QA checker says so for each addon.xml it looks at -
+    # "is owned by uid 1000, which is not a known uid (host contamination)".
+    chown -R root:root ${D}${nonarch_libdir}/kodi/addons
 }
 
 FILES:${PN} = "${nonarch_libdir}/kodi/addons"
