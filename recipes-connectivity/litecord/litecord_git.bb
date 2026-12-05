@@ -110,6 +110,13 @@ do_configure:append() {
     bbnote "crates in CARGO_HOME: $(find "${CARGO_HOME}/registry/src" -maxdepth 3 -name Cargo.toml 2>/dev/null | wc -l)"
 }
 
+# This is the one task in the recipe that must reach the network: it fetches the
+# crates into CARGO_HOME. Bitbake otherwise runs a task in a network namespace
+# where index.crates.io does not resolve - the log fills with "spurious network
+# error ... Could not resolve host" - so the task carries the same flag do_fetch
+# does. Every cargo call after the fetch still runs --offline.
+do_configure[network] = "1"
+
 # The patch changes features, and features change which crates the graph
 # resolves to - tray-icon's gtk/libxdo half disappears with it - so upstream's
 # Cargo.lock no longer matches the manifests and cargo refuses to build:
