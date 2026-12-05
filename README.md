@@ -20,7 +20,7 @@ meant to be read from.
 | YtGst | `recipes-multimedia/ytgst/ytgst_git.bb` | [DanielMartensson/YtGst](https://github.com/DanielMartensson/YtGst), pinned to a commit | installed | YouTube client on GStreamer + yt-dlp with V4L2 hardware decode; picture in a Wayland subsurface of its own window, `YTGST_*` switches |
 | Kodi | `recipes-multimedia/kodi/kodi_git.bb` | [xbmc/xbmc](https://github.com/xbmc/xbmc), pinned to the commit its own `21.3-Omega` tag carries on the `Omega` branch | installed: `kodi` | media centre and IPTV player: an `#EXTM3U` channel list walked item by item, HLS masters demuxed through the seat's ffmpeg and drawn in a Wayland window of its own over GLES 2 and the seat's EGL; `services.webserver` is off by default, so its JSON-RPC is driven over Kodi's own TCP port; a film already on the disk is not decoded here at all - Kodi execs the panel app beside it, and that app hardware-decodes it |
 | kodi-gst-player | `recipes-multimedia/kodi/kodi-gst-player.bb` | none of its own: this layer's fork of YtGst, kept in the Kodi recipe's `files/kodi-gst-player` tree | installed: `kodi-gst-player` | the film player Kodi calls: it opens the file Kodi hands over on `/dev/video5` with `v4l2slh264dec`, draws the YtGst control panel over the picture and hands ESC back to Kodi when the film closes |
-| Kodi's YouTube plugin | `recipes-multimedia/kodi/kodi-addons-youtube.bb` | [anxdpanic/plugin.video.youtube](https://github.com/anxdpanic/plugin.video.youtube) plus the repo's own `script.module.*` zips from `mirrors.kodi.tv` | installed | the search front end whose film then leaves Kodi for the panel app; one patch drops the plugin's import of a binary addon this board has no build of |
+| Kodi's YouTube plugin | `recipes-multimedia/kodi/kodi-addons-youtube.bb` | [anxdpanic/plugin.video.youtube](https://github.com/anxdpanic/plugin.video.youtube) plus the repo's own `script.module.*` zips from `mirrors.kodi.tv` | installed, idle | the search front end whose film then leaves Kodi for the panel app; one patch drops the plugin's import of a binary addon this board has no build of. It cannot start yet, and that is measured rather than assumed: the Kodi beside it is built without its embedded Python, so every Python addon dies - Kodi's own `service.xbmc.versioncheck` with the same line. `PROOF.md` in `recipes-multimedia/kodi/` carries the log, the binary's `DT_NEEDED` list and what turning the switch on would take |
 
 ### Bundled dependencies
 
@@ -38,11 +38,11 @@ needs them.
 Nothing else is vendored here. The two exceptions to "upstream somewhere
 else" are this layer's own code: the panel app's fork of YtGst, kept in
 `recipes-multimedia/kodi/files/kodi-gst-player/` so the recipe that calls it
-carries the tree it builds, and the film's `files/LICENSE.txt`, the CC BY 3.0
-note `LIC_FILES_CHKSUM` checksums, because a movie has no source-tree license
-file of its own. The 18 files under `recipes-multimedia/kodi/files/` that are
-patches rather than sources are the only changes this layer makes to Kodi's
-pinned tree, and the one patch beside them belongs to the YouTube plugin. Kodi
+carries the tree it builds, and the fork's `LICENSE` beside that tree, the MIT
+note its `LIC_FILES_CHKSUM` checksums. The 20 files under
+`recipes-multimedia/kodi/files/` that are patches rather than sources are the
+only changes this layer makes to upstream trees - Kodi's recipe applies 18 of
+them, one belongs to the YouTube plugin, and `0022` is carried unapplied. Kodi
 brings no new seat-side recipe of its own either: the three host build tools it
 runs during its build are this layer's two recipes above beside the collection's
 own `flatbuffers` under its `-native` spelling, and none of the three is installed
@@ -58,7 +58,7 @@ on this board.
 | --- | --- | --- |
 | Litecord | two patches | 0001 builds winit's wayland back end without its X11 one, 0002 drops the system-tray icon, which is X11 task-bar code |
 | NanoBrowser, YtGst | none | pristine upstream; only the two bbappends above are not pristine |
-| Kodi | 18 of the 19 patch files in `recipes-multimedia/kodi/files/` | 0001-0004 are places where Kodi 21.3 assumes the machine running its build is the machine the build is for; 0019-0032 came with the GStreamer-codec round this name used to sit on and are still applied, so the film-window plumbing they add is carried rather than used - dropping them is a round of its own, measured by rebuilding and looking at the panel again; `0022` sits beside them unapplied; 0033 puts the fullscreen answer back, so a Kodi started with `-fs` draws no title bar and no border - measured: `decorations active: false` and one sub-surface where the bar made five |
+| Kodi | 18 of the 20 patch files in `recipes-multimedia/kodi/files/` | 0001-0004 are places where Kodi 21.3 assumes the machine running its build is the machine the build is for; 0019-0032 came with the GStreamer-codec round this name used to sit on and are still applied, so the film-window plumbing they add is carried rather than used - dropping them is a round of its own, measured by rebuilding and looking at the panel again; `0022` sits beside them unapplied; 0033 puts the fullscreen answer back, so a Kodi started with `-fs` draws no title bar and no border - measured: `decorations active: false` and one sub-surface where the bar made five |
 | kodi-gst-player | none from upstream: the fork's own tree is what is installed | the panel and the pipeline are this layer's, and the two switches that matter are `-DYTGST_VIDEO_DECODER=v4l2slh264dec` and `-DYTGST_AUDIO_SINK=pulsesink` |
 | Kodi's YouTube plugin | one file | 0001 drops the plugin's `inputstream.adaptive` import, which this board has no build of: the repo lists that addon at 21.5.25 with no asset for this platform, so Kodi calls the dependency unsatisfiable and refuses the install |
 
