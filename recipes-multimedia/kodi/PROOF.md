@@ -98,6 +98,79 @@ above it as the one package of those three this seat runs the sink from
 is what `../vpu-player` names too; that round is `Attempted 6309 tasks of which
 6291 didn't need to be rerun and all succeeded` with neither line in the log.
 
+## Why no Kodi plugin can start here, and what turning Python on would cost
+
+The YouTube plugin and Kodi's own bundled `service.xbmc.versioncheck` die at
+startup on the seat with the same two-line shape, and neither line carries a
+cause:
+
+    CServiceAddonManager: starting plugin.video.youtube
+    CServiceAddonManager: plugin.video.youtube failed to start
+    CServiceAddonManager: starting service.xbmc.versioncheck
+    CServiceAddonManager: service.xbmc.versioncheck failed to start
+
+`service.xbmc.versioncheck` is Kodi's own, unpacked from this recipe's deb out of
+the pinned tree into `/usr/share/kodi/addons`, so the fault is not this layer's
+copy of the plugin. The shipped binary answers the rest: `readelf -d` on the
+r0.86 deb's `kodi.bin` (22 830 360 bytes) finds no `libpython` in its
+`DT_NEEDED` entries. The recipe builds Kodi with `-DENABLE_PYTHON=OFF`, over the
+default its own `CMakeLists.txt` carries (line 79, `option(ENABLE_PYTHON ...
+ON)`), so no Python addon of any kind can start. Eight `addon.xml` files in the
+installed set name `xbmc.python`; seven import it, and the eighth is the marker
+itself:
+
+| addon.xml | what it is |
+| --- | --- |
+| `xbmc.python` | Kodi's Python API marker, shipped by this recipe |
+| `service.xbmc.versioncheck` | Kodi's update check, shipped by this recipe |
+| `metadata.generic.albums`, `metadata.generic.artists` | Kodi's own scrapers |
+| `metadata.themoviedb.org.python`, `metadata.tvshows.themoviedb.org.python` | Kodi's own scrapers |
+| `script.module.pil`, `script.module.pycryptodome` | Python modules Kodi ships |
+
+The seat is not missing the runtime half: `/usr/lib/libpython3.12.so.1.0` is
+there, `python3` is in DEPENDS and RDEPENDS, and `python3-dev` stages
+`/usr/include/python3.12/Python.h`, `/usr/lib/libpython3.so` and the
+`libpython3.12.so` symlink.
+
+What the switch costs, measured with a `-c configure` probe carrying
+`-DENABLE_PYTHON=ON`: Kodi's cmake enters
+`xbmc/interfaces/swig/CMakeLists.txt`, which generates its `xbmc`, `xbmcaddon`,
+`xbmcgui`, `xbmcplugin` and `xbmcvfs` bindings by running swig and then a Groovy
+script on a JVM, and asks for that JVM itself:
+
+    find_package(Java COMPONENTS Runtime REQUIRED)
+    find_package(SWIG REQUIRED)
+    ... COMMAND ${Java_JAVA_EXECUTABLE} ... groovy.ui.GroovyMain Generator.groovy ...
+
+The probe dies there:
+
+    CMake Error at .../FindPackageHandleStandardArgs.cmake
+      Could NOT find Java (missing: Java_JAVA_EXECUTABLE Runtime)
+    Call Stack ... xbmc/interfaces/swig/CMakeLists.txt:33 (find_package)
+
+The same configure showed the switch's second half: its
+`find_package(Python3 COMPONENTS Development)` answered out of the **native**
+sysroot (`recipe-sysroot-native/usr/include/python3.12`, version 3.12.12), not
+the target's, so `PYTHON_PATH` - the variable Kodi's
+`cmake/modules/FindPython.cmake` documents - has to point at the target sysroot
+too.
+
+Availability, measured on this collection:
+
+| what the codegen needs | state here |
+| --- | --- |
+| SWIG | `swig` 4.2.1 in `meta` |
+| Groovy 4.0.26, commons-lang3 3.17.0, commons-text 1.13.0 | live on `mirrors.kodi.tv/build-deps/sources/` (HTTP 302), pinned by the SHA512s Kodi's cmake carries |
+| a JVM | nothing: no `java`/`openjdk`/`groovy` recipe among the collection's 6417, and none on the build host |
+
+So the switch stays off, and this deb is what it is: Kodi without an embedded
+Python, which is why no Kodi plugin can start. Taking it deliberately would be
+four moves, in this order: a JVM on the build host, `swig-native` in DEPENDS,
+the three archives above in SRC_URI with Kodi's own hashes (placed in the
+download dir as the five build-dep tarballs already are), and `PYTHON_PATH` at
+the target sysroot. They are written down here so the next attempt starts from
+the measurements rather than from the failure.
+
 ## How to run it on the seat
 
 `README.md` beside this file carries the start line (`/usr/bin/kodi --standalone -fs`)
