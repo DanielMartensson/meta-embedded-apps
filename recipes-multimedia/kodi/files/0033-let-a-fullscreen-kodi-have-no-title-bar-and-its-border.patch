@@ -1,0 +1,30 @@
+--- a/xbmc/windowing/wayland/WindowDecorator.cpp
++++ b/xbmc/windowing/wayland/WindowDecorator.cpp
+@@ -688,15 +688,18 @@
+ 
+ bool CWindowDecorator::StateHasWindowDecorations(IShellSurface::StateBitset state) const
+ {
+-  // No decorations possible if subcompositor not available. The fullscreen class
+-  // used to refuse them too, and that is the shape a film asks for - which left the
+-  // seat with no button to close Kodi: this decorator's close button is the only one
+-  // the pointer can press here, because the keyboard does not reach a fullscreen
+-  // film on this compositor (weston 13.0.1 gives keys to the window that holds
+-  // keyboard focus). Keep the decorations in the fullscreen class as well: the
+-  // picture pays one top bar and one border, the close button comes back.
+-  (void)state;
+-  return static_cast<bool>(m_subcompositor);
++  // No decorations possible if subcompositor not available, and the fullscreen
++  // class refuses them. Patch 0023 overruled that for one round because the
++  // keyboard looked deaf on a fullscreen film, and the fullscreen class was then
++  // the only shape the seat ever had. Both halves of that reason are measured
++  // away now: one press of ESC on the seat's own keyboard closed the film
++  // (r0.6 of the panel app), and closing things no longer depends on this
++  // decorator's pointer-only button - the panel app draws its own X over the
++  // picture, and Kodi itself is stopped as a systemd user service. So in the
++  // shape the seat starts in (kodi --standalone -fs) there is no title bar with
++  // maximize, minimize and close, and no border band: the whole 1920x1080 is
++  // Kodi's content. A windowed Kodi still gets the bar, as upstream.
++  return m_subcompositor && !state.test(IShellSurface::STATE_FULLSCREEN);
+ }
+ 
+ CSizeInt CWindowDecorator::CalculateMainSurfaceSize(CSizeInt size, IShellSurface::StateBitset state) const

@@ -1,4 +1,40 @@
-# Kodi, as the media centre that plays an IPTV playlist in a window of its own.
+# kodi - the media centre the seat runs: Kodi 21.3 inside the seat's compositor,
+# and every film it is asked to play goes to the VPU, decoded in the panel app
+# (../kodi-gst-player), which paints that film over Kodi's window and gives the keyboard
+# and the screen back to Kodi when the film ends.
+#
+# Why this recipe carries the shape it does: the GStreamer-codec build that once
+# made Kodi decode films itself is 58 patches, and the last rounds of it broke
+# playback on the seat. That one is out of this layer - archived at
+# ~/scratch/archive-kodi-gstreamer-r088/kodi and committed as 115917b - and what is
+# built here keeps only the plumbing that is not about the decoder at all: the four
+# autotools/link fixes, the drm_prime registration fix, Kodi's own seek-dialog bar,
+# the PipeWire audio-sink measurement the ear rig reads, and the panel-shape fix.
+# The films then never reach a decoder of Kodi's own: the seat's userdata
+# playercorefactory.xml rule names /usr/bin/kodi-gst-player and Kodi execs it - measured
+# as `ExternalPlayer Filename: /usr/bin/kodi-gst-player` and `ExecuteAppLinux:
+# "/usr/bin/kodi-gst-player" "<file>"` - that app hardware-decodes with v4l2slh264dec on
+# /dev/video5 and hangs NV12 dmabuf frames on the compositor, and asked of /proc
+# while a film plays it is the app, not kodi.bin, that holds the video device.
+#
+# What stays true about FFmpeg, and why the DEPENDS keeps naming it: Kodi's cmake
+# asks for an ffmpeg by library-version floors and links this collection's split
+# halves rather than building a decoder of its own onto a root filesystem that has
+# about a fifth of its space free, and Kodi's own internals - its demuxers, its
+# library, its image previews - use that ffmpeg. FFmpeg cannot reach the VPU here:
+# FFmpeg 6.1.3's only hardware path is h264_v4l2m2m, which answers "Could not find
+# a valid device" on this driver, and FFmpeg merge request 20847's own configure
+# says "Disabled h264_v4l2request_hwaccel because not all dependencies are satisfied:
+# v4l2_request h264_v4l2_request" - kernel 6.6.116 has no V4L2 request API. So any
+# film that ever reached Kodi's own codec would decode on the CPU (measured: 300
+# frames of 1080p60 h.264 in 5.99 s, 0.86 of one core), and the design keeps that
+# path out of the films entirely. Which is why this recipe's name no longer says
+# ffmpeg: that name named the fallback decoder, not how the seat plays a film.
+#
+# It installs under the package name `kodi`, which is the name kodi-addons-youtube
+# already Depends on, and it replaces the older package of either name on the seat,
+# so one Kodi is installed at a time. Kodi, as the media centre that plays an
+# IPTV playlist in a window of its own.
 #
 # The pin is the commit the upstream's own release branch carries under the tag
 # 21.3-Omega, not the newest tag on the branch. Kodi's cmake asks for an ffmpeg
@@ -48,12 +84,15 @@
 # paths, the pulse side, Kodi's own code-quality and test switches) are off.
 # Numbers of the measurement live in the PROOF.md, not here.
 
-SUMMARY = "Kodi - media centre and IPTV player, in a Wayland window of its own"
+SUMMARY = "Kodi - media centre and IPTV player; its films are decoded by the VPU in the panel app"
 DESCRIPTION = "Kodi is a media centre that plays an IPTV playlist (an M3U/M3U8 \
-channel list plus an XMLTV guide) through its own demuxers in a window of its \
-own inside the seat's Weston compositor. Kodi draws with GLES 2 over EGL against \
-the seat's vendor GL and links the ffmpeg libraries the seat already carries, so \
-the picture and the sound need nothing but the seat's own package set."
+channel list plus an XMLTV guide) in a window of its own inside the seat's Weston \
+compositor, drawing with GLES 2 over EGL against the seat's vendor GL and linking \
+the ffmpeg libraries the seat already carries, so it needs nothing but the seat's \
+own package set. A film it is asked to play is handed to the panel app by the seat's \
+playercorefactory.xml rule, and that app decodes it with v4l2slh264dec on the VPU \
+and shows it over Kodi's window, so the film's picture and sound never go through \
+Kodi's own codec."
 HOMEPAGE = "https://kodi.tv"
 BUGTRACKER = "https://github.com/xbmc/xbmc/issues"
 
@@ -122,60 +161,20 @@ SRC_URI = " \
     file://0002-let-the-hand-built-player-addon-links-see-the-board-s-c-library.patch \
     file://0003-let-the-flatbuffers-finder-take-a-named-host-flatc.patch \
     file://0004-let-the-internal-fstrcmp-link-the-archive-kodi-names.patch \
-    file://0005-create-the-gstreamer-video-codec-header.patch \
-    file://0006-create-the-gstreamer-video-codec-source.patch \
-    file://0007-give-the-settings-a-key-for-the-gstreamer-decode-switch.patch \
-    file://0008-define-the-gstreamer-decode-switch-for-linux.patch \
-    file://0009-register-the-gstreamer-codec-where-the-wayland-window-builds.patch \
-    file://0010-build-and-link-the-gstreamer-codec-into-the-video-codecs.patch \
-    file://0011-give-the-settings-a-key-for-the-gstreamer-video-window.patch \
-    file://0012-define-the-gstreamer-video-window-setting-for-linux.patch \
-    file://0013-open-a-video-window-underneath-kodi-s-own-in-the-wayland-window-system.patch \
-    file://0014-show-the-codec-s-frame-in-the-video-window.patch \
-    file://0015-leave-the-frame-out-of-the-gles-draw-while-the-video-window-is-in-use.patch \
-    file://0016-cut-the-video-window-s-rectangle-out-of-kodi-s-own-frame.patch \
-    file://0017-leave-the-ffmpeg-video-codec-out-of-the-build.patch \
-    file://0018-take-the-ffmpeg-video-fallback-out-of-the-codec-factory.patch \
-    file://0019-leave-the-drm-prime-codec-out-of-the-wayland-registration.patch \
+    file://0019-leave-the-drm-prime-codec-out-of-the-wayland-registration-for-the-ffmpeg-project.patch \
     file://0020-keep-one-progress-bar-above-the-video-in-the-seek-dialog.patch \
     file://0021-measure-where-the-sound-is-in-the-pipewire-audio-sink.patch \
-    file://0022-start-kodi-with-the-shape-the-panel-answers.patch \
-    file://0029-give-the-sink-kodi-s-own-surface-a-buffer-of-its-own.patch \
-    file://0030-let-kodi-lay-down-while-the-film-owns-the-panel.patch \
-    file://0032-film-owns-the-panel-no-draw-no-swap-no-commit-and-escape.patch \
-    file://0033-swap-kodi-own-buffer-back-onto-the-panel-when-the-film-lets-go.patch \
-    file://0034-while-the-sink-owns-the-panel-kodi-does-not-wait-for-a-render-buffer.patch \
-    file://0035-send-the-stop-and-write-down-every-key-that-arrives-while-laid-down.patch \
-    file://0036-film-band-window-with-progress-bar-clock-and-buttons.patch \
-    file://0037-the-films-band-is-a-window-of-kodis-own-that-keeps-its-place-over-the-film-and-holds-the-seat-keyboard.patch \
-    file://0038-the-films-band-is-placed-by-its-own-configure-answer.patch \
-    file://0040-the-films-band-does-not-ask-the-seat-for-a-second-keyboard.patch \
-    file://0041-the-films-band-attaches-its-rows-inside-its-own-surface.patch \
-    file://0042-the-films-band-is-a-plain-window-whose-buffer-is-the-whole-panel.patch \
-    file://0043-the-band-s-first-commit-waits-for-the-film-s-own-window.patch \
-    file://0044-the-films-window-is-a-plain-panel-sized-window-not-a-fullscreen-one.patch \
-    file://0045-the-band-is-mapped-after-the-films-window-and-put-on-top-again.patch \
-    file://0047-the-band-s-three-squares-and-its-bar-answer-the-pointer.patch \
-    file://0048-the-band-s-clicks-reach-kodi-and-the-strip-sits-above-the-panel.patch \
-    file://0049-the-band-draws-the-pointer-s-arrow-itself.patch \
-    file://0050-the-sink-paces-the-panel-and-the-picture-waits-for-the-sound.patch \
-    file://0051-the-picture-s-hold-for-the-sound-is-latched-not-chased.patch \
-    file://0052-the-picture-does-not-start-before-the-film-s-sound-does.patch \
-    file://0053-with-the-sink-pacing-a-stamp-carries-the-film-s-own-place.patch \
-    file://0054-the-ear-s-own-place-in-the-film-is-what-the-picture-stands-on.patch \
-    file://0055-both-halves-of-the-measurement-say-what-they-saw.patch \
-    file://0056-the-report-runs-on-the-sound-not-on-the-pad-probe.patch \
-    file://0057-the-film-s-phase-is-set-once-not-chased-every-second.patch \
-    file://0058-the-film-s-own-stamps-starve-the-sink-and-the-panel-goes-black.patch \
-    file://0059-the-two-places-in-the-film-are-printed-even-with-the-medias-own-stamps.patch \
-    file://0060-the-clock-is-taken-where-it-exists-and-a-missing-one-cancels-nothing.patch \
-    file://0061-the-picture-is-due-where-the-sound-stands.patch \
-    file://0062-the-picture-stays-on-the-sound-while-the-sound-settles.patch \
-    file://0063-the-picture-is-not-held-in-kodi-s-own-buffer-and-a-placement-cannot-jump-the-film.patch \
-    file://0064-the-sink-s-schedule-is-placed-where-this-room-hears-the-film-begin.patch \
-    file://0065-the-picture-pays-the-film-s-head-start-measured-in-kodi-s-own-books.patch \
-    file://0066-a-seek-is-placed-at-the-sound-not-at-the-film-s-head-start.patch \
-    file://0067-a-drag-is-not-a-drift-and-a-seek-places-the-schedule-now.patch \
+    file://0023-kodi-s-own-close-button-stays-when-the-picture-fills-the-panel.patch \
+    file://0024-draw-kodi-s-close-bar-inside-the-picture-so-the-panel-does-not-cut-it-off.patch \
+    file://0025-a-live-stream-with-audio-passthrough-stops-slowing-its-own-clock-5-percent.patch \
+    file://0026-the-film-window-is-asked-of-the-window-system-base.patch \
+    file://0027-open-the-film-s-own-window-under-the-panel-surface.patch \
+    file://0028-show-the-decoded-frame-in-the-film-s-own-window.patch \
+    file://0029-leave-the-frame-out-of-the-gles-draw-while-the-film-window-is-in-use.patch \
+    file://0030-cut-the-film-window-s-rectangle-out-of-the-panel-frame.patch \
+    file://0031-the-film-window-is-held-by-the-ffmpeg-codec.patch \
+    file://0032-the-ffmpeg-codec-hands-every-frame-to-the-film-window.patch \
+    file://0033-let-a-fullscreen-kodi-have-no-title-bar-and-its-border.patch \
     http://mirrors.kodi.tv/build-deps/sources/flatbuffers-23.3.3.tar.gz;unpack=false;sha512sum=4066c94f2473c7ea16917d29a613e16f840a329089c88e0bdbdb999aef3442ba00abfd2aa92266fa9c067e399dc88e6f0ccac40dc151378857e665638e78bbf0 \
     http://mirrors.kodi.tv/build-deps/sources/fstrcmp-0.7.D001.tar.gz;unpack=false;sha512sum=aaeb0227afd5ada5955cbe6a565254ff88d2028d677d199c00e03b7cb5de1f2c69b18e6e8b032e452350a8eda7081807b01765adbeb8476eaf803d9de6e5509c \
     http://mirrors.kodi.tv/build-deps/sources/libudfread-1.1.2.tar.gz;unpack=false;sha512sum=3069feb5db40288beb5b112b285186162a704f0fdd3cf67a17fd4eeea015f2cfcfbb455b7aa7c3d79d00fd095a3fd11cffc7b121dce94d99c3b06a509a8977d2 \
@@ -200,7 +199,23 @@ inherit cmake
 # PKGR pinned, as the rest of this layer pins: the deb's version must sort above
 # what a board already carries, or dpkg -i on the seat refuses rather than
 # replacing. Bumped per release line of this recipe, not per rebuild.
-PKGR = "r0.84"
+# PKGR pinned, as the rest of this layer pins: the deb version has to sort
+# above what this NAME last carried, or bitbake fails its version-going-backwards
+# QA check and dpkg on the seat would refuse rather than replace. Under the old
+# name this recipe rode f0.6, which sorts BELOW the r0.84 that the name `kodi`
+# carried in its earlier life (the GStreamer-codec build, now archived out of
+# this layer), so the counter continues that line: r0.85 is this release of
+# `kodi` - the window-bar patch (0033) and the rename, and nothing else. The
+# seat still carries the f0.6 package under the old name; RCONFLICTS/RREPLACES
+# above name it so the new one may be taken over.
+#
+# r0.86 is the packaging answer beside that: the RDEPENDS list named both the
+# wayland-sink package and the name that package answers, and bitbake then had
+# to choose a provider for a name three gstreamer plugin packages can answer -
+# `NOTE: Multiple providers are available for runtime libgstwayland-1.0-0` and
+# the `build-deps` QA warning that followed it. The package name alone is enough
+# and is what ../kodi-gst-player already does.
+PKGR = "r0.86"
 
 # Everything Kodi links that this collection has a recipe for, named
 # individually (waylandpp-native is named because Kodi's Wayland client is
@@ -587,7 +602,20 @@ do_configure:append() {
 # a couple of kilobytes of text.
 # The list is read off the deb this recipe built, so it names what is actually
 # installed rather than what a guess thinks is.
+# PN here is kodi, and Kodi itself installs under /usr/lib/kodi, so the default
+# file list following PN would still leave kodi.bin, its cmake config and the
+# bundled libdvdnav half unshipped: this recipe names that tree anyway. What the
+# three lines below carry is the rename: this recipe used to install as
+# `kodi-ffmpeg`, a name that claimed a decoder the seat never uses for a film,
+# and a seat can already carry that package owning the same files. It is named as
+# both the conflict and the replacement so the package manager may take the new
+# name over the old one; the GStreamer-codec recipe this name used to sit beside
+# is out of the layer, kept at ~/scratch/archive-kodi-gstreamer-r088/kodi.
+RCONFLICTS:${PN} += "kodi-ffmpeg"
+RREPLACES:${PN} += "kodi-ffmpeg"
+
 FILES:${PN} += " \
+    ${libdir}/kodi \
     ${bindir}/kodi \
     ${bindir}/kodi.bin \
     ${datadir}/kodi \
@@ -649,6 +677,6 @@ RDEPENDS:${PN} += " \
     gstreamer1.0-plugins-bad-videoparsersbad \
     gstreamer1.0-plugins-bad-v4l2codecs \
     gstreamer1.0-plugins-bad-waylandsink \
-    libgstwayland-1.0-0    python3 \
+    python3 \
  \
 "
