@@ -20,6 +20,7 @@ class QTimer;
 class QWindow;
 class QNetworkAccessManager;
 class QNetworkReply;
+class CmafStartGate;
 
 struct SubtitleCue
 {
@@ -75,7 +76,13 @@ public:
     QString downloadStatus() const { return m_downloadStatus; }
 
     Q_INVOKABLE void play(const QString &videoId);
-    // Plays one file that is already on the disk (the Kodi case): no yt-dlp, no
+    // Resolves the film at a page address: what an IPTV channel entry holds.
+    // A broadcaster's own stream address is signed for one viewer and one
+    // window (measured: the Dailymotion live window answers 402 s of 720p25
+    // h264 and then moves on), so the list names the page and yt-dlp, which
+    // knows the site, gets it.
+    void playAddress(const QString &address);
+    // Plays one film that is already on the disk (the Kodi case): no yt-dlp, no
     // network, the pipeline is built right away.
     Q_INVOKABLE void playFile(const QString &path);
     Q_INVOKABLE void stop();
@@ -138,6 +145,14 @@ private:
     void readDownloadOutput();
     void buildPipeline();
     void disposePipeline();
+    // A remote .m3u8: read it once, take the rung the panel asks for and the
+    // sound rendition the master names, and tell CMAF from MPEG-TS by
+    // EXT-X-MAP. CMAF goes to the feeders, MPEG-TS keeps hlsdemux/tsdemux.
+    void resolvePlaylists(const QString &address);
+    // The resolve both entry points share: it takes the address yt-dlp is
+    // to be given, whether that is a watch address built from an id or the
+    // page address an IPTV list carries.
+    void startAt(const QString &watchUrl);
     void attachSinkProbe(GstElement *videoBin);
     void applySeek(qint64 positionMs, double rate);
     void applyVolume();
@@ -167,6 +182,28 @@ private:
     // True when that video is a file on the disk (playFile()): filesrc instead
     // of a network source, and the sound is taken from the picture's own demuxer.
     bool m_localFile = false;
+    // True when that video is a stream address instead - playFile() also takes
+    // the address Kodi's YouTube plugin resolved (a ".../api/manifest/hls_variant/
+    // ..." manifest, a ".m3u8" playlist, a plain mp4 over HTTP). souphttpsrc
+    // reads it, and because YouTube's HLS variants carry picture and sound in
+    // the same MPEG-TS segments, the sound still comes from the picture's own
+    // demuxer: one clock, one base time, one set of seeks, exactly as for a
+    // file on the disk.
+    bool m_muxedStream = false;
+    // CMAF (fragmented MP4) HLS: the seat's GStreamer has no fMP4 demuxer, so
+    // the playlist is read here and the fragments are fed into an appsrc for
+    // qtdemux. The two addresses are the media playlists, not the master.
+    bool m_cmafVideo = false;
+    bool m_cmafAudio = false;
+    QString m_cmafVideoPlaylist;
+    QString m_cmafAudioPlaylist;
+    QList<class CmafFeeder *> m_feeders;
+    CmafStartGate *m_cmafGate = nullptr;
+    // True for the whole of a session Kodi started (playFile()), however the
+    // film itself then arrives: Kodi hides behind the player and waits for the
+    // process to end, so the end of the film has to be answered with a close,
+    // not with the panel staying open the way a stream the panel started can.
+    bool m_kodiSession = false;
     // The audio branch inside m_pipeline (owned by it). Kept so a failure that
     // comes from the audio side can be told apart from one that should stop
     // playback.
@@ -178,6 +215,7 @@ private:
     // actually consumed, so a sink that cannot keep up can be told apart from
     // a source that cannot deliver.
     std::atomic<int> m_sinkBuffers{0};
+    std::atomic<int> m_audioSinkBuffers{0};
     QElapsedTimer m_sinkBufferClock;
     int m_sinkBuffersLast = 0;
     QProcess m_urlFetch;

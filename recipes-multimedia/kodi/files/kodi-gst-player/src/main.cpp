@@ -492,7 +492,10 @@ int main(int argc, char *argv[])
     // Kodi's external-player rule hands the film over: the bare path as it
     // stands, or --file <path> --title <name>. A file:// URL (what a plugin
     // sometimes gives) is taken down to a path here, so the player never has
-    // to care which of the two it was sent.
+    // to care which of the two it was sent. An http or https address - what
+    // Kodi's YouTube plugin resolves to - is passed through as it stands:
+    // playFile() tells an address from a path by its scheme and picks souphttpsrc
+    // for it.
     QStringList positional;
     for (int i = 1; i < args.size(); ++i) {
         const QString &arg = args.at(i);
@@ -538,8 +541,8 @@ int main(int argc, char *argv[])
     // transparent control panel floating over it. Kodi waits for this process,
     // so closing the panel (its ESC shortcut, its close button) is the hand-back.
     if (playFilePath.isEmpty()) {
-        qWarning("kodi-gst-player: no film given (usage: kodi-gst-player <film.mp4> "
-                 "[--file <film.mp4>] [--title <name>])");
+        qWarning("kodi-gst-player: no film given (usage: kodi-gst-player <film.mp4"
+                 "|stream-address|site-page> [--file <film.mp4>] [--title <name>])");
         fflush(nullptr);
         ::_exit(2);
     }

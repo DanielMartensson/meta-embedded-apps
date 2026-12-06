@@ -13,6 +13,9 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QDateTime>
+#include <QEventLoop>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
@@ -25,6 +28,8 @@
 
 #include <algorithm>
 #include <cstdio>
+
+#include <gst/app/gstappsrc.h>
 
 #include <sys/stat.h>
 #include <unistd.h>
@@ -142,27 +147,40 @@ static bool preferH264()
 // prefixes - matching the wrong name means the first alternative silently never
 // applies. Where the hardware only has H.264/VP8 decoders the codec is pinned as
 // well, see preferH264() above.
+//
+// The panel is 60 Hz and the seat's films are measured at 57-60 fps, so a
+// variant at 50 fps or more is asked for first: on a film that has one, that is
+// the 1080p60 stream (for aqz-KE-bpKQ yt-dlp names it "312+234", 1080, 60.0);
+// on a film that has none, the `fps` filter fails and the same HLS/DASH
+// alternatives without it follow.
 static QString formatForHeight(int height)
 {
     const QString codec = preferH264() ? QStringLiteral("[vcodec^=avc1]") : QString();
     const QString hls = QStringLiteral("[protocol^=m3u8]");
     const QString dash = QStringLiteral("[protocol^=https]");
+    const QString smooth = QStringLiteral("[fps>=50]");
     if (height > 0) {
-        return QStringLiteral("bestvideo[height<=%1]%2%3+bestaudio%3"
+        return QStringLiteral("bestvideo[height<=%1]%2%3%5+bestaudio%3"
+                              "/bestvideo[height<=%1]%2%4%5+bestaudio%4"
+                              "/bestvideo[height<=%1]%2%3+bestaudio%3"
                               "/bestvideo[height<=%1]%2%4+bestaudio%4"
                               "/bestvideo[height<=%1]%2+bestaudio"
                               "/best[height<=%1]%2")
             .arg(height)
             .arg(codec)
             .arg(hls)
-            .arg(dash);
+            .arg(dash)
+            .arg(smooth);
     }
-    return QStringLiteral("bestvideo%1%2+bestaudio%2"
+    return QStringLiteral("bestvideo%1%2%5+bestaudio%2"
+                          "/bestvideo%1%3%5+bestaudio%3"
+                          "/bestvideo%1%2+bestaudio%2"
                           "/bestvideo%1%3+bestaudio%3"
                           "/bestvideo%1+bestaudio/best%1")
         .arg(codec)
         .arg(hls)
-        .arg(dash);
+        .arg(dash)
+        .arg(smooth);
 }
 
 // Picks an installed browser to fetch YouTube cookies from.
@@ -466,13 +484,489 @@ void Player::setTitle(const QString &title)
     emit titleChanged();
 }
 
+
+// === CMAF (fragmented MP4) HLS ===
+//
+// The seat's GStreamer 1.22.12 has no fMP4 demuxer: fmp4demux and mp4demux are
+// not part of this release's isomp4 module at all (the module's source list
+// has qtdemux and gstqtmux only), hlsdemux2 and dashdemux2 refuse a plain
+// pipeline ("Element requires a streams-aware context"), and the classic
+// dashdemux hands the raw fragments on as video/quicktime, which h264parse
+// cannot take ("caps: video/quicktime ... were not compatible with:
+// video/x-h264", measured). qtdemux does read them: measured on the board with
+// SVT 1's own init and segments, h264 1920x1080 at 50 fps.
+//
+// So this class reads the media playlist itself, fetches EXT-X-MAP once, then
+// the fragments in playlist order, and pushes them into an appsrc in TIME
+// format. In time format qtdemux does not use a fragment's tfdt - an absolute
+// media time, and the SVT 1 stream's is hours, which a sink would wait for -
+// and stamps the buffers with the running time pushed here instead.
+
+static QByteArray fetchPlaylistText(QNetworkAccessManager *net, const QUrl &url,
+                                    int timeoutMs)
+{
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::UserAgentHeader,
+                      QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) "
+                                     "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                     "Chrome/126.0 Safari/537.36"));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkReply *reply = net->get(request);
+    QEventLoop loop;
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+    timer.start(timeoutMs);
+    loop.exec();
+    QByteArray body;
+    if (reply->isFinished() && reply->error() == QNetworkReply::NoError)
+        body = reply->readAll();
+    else
+        qWarning("kodi-gst-player: playlist %s: %s",
+                 url.toString().toUtf8().constData(),
+                 reply->errorString().toUtf8().constData());
+    reply->deleteLater();
+    return body;
+}
+
+
+// Big-endian readers/writers for the MP4 box fields rewritten below.
+static quint64 readBe(const char *p, int n)
+{
+    quint64 v = 0;
+    for (int i = 0; i < n; ++i)
+        v = (v << 8) | quint8(p[i]);
+    return v;
+}
+
+static void writeBe(char *p, int n, quint64 v)
+{
+    for (int i = n - 1; i >= 0; --i) {
+        p[i] = char(v & 0xff);
+        v >>= 8;
+    }
+}
+
+// A CMAF fragment carries its position in the live stream in the tfdt box
+// (baseMediaDecodeTime, inside moof/traf). SVT 1's value is ~54 days, and
+// qtdemux uses it for the output timestamps, so a sink would wait that long:
+// measured, the pipeline said "length of the film: 4684992000 ms" and the
+// video sink got no frame. Subtracting the first fragment's value makes the
+// timeline start at 0 and advance by one segment per fragment.
+static void rebaseTfdt(QByteArray &bytes, quint64 &base, bool &haveBase)
+{
+    char *data = bytes.data();
+    const qint64 size = bytes.size();
+    qint64 pos = 0;
+    while (pos + 8 <= size) {
+        const quint64 boxSize = readBe(data + pos, 4);
+        qint64 next = pos + qint64(boxSize);
+        if (boxSize == 0)
+            next = size;
+        else if (boxSize == 1 && pos + 16 <= size)
+            next = pos + qint64(readBe(data + pos + 8, 8));
+        if (next <= pos)
+            break;
+        if (memcmp(data + pos + 4, "moof", 4) == 0) {
+            qint64 inner = pos + 8;
+            while (inner + 8 <= next) {
+                const quint64 innerSize = readBe(data + inner, 4);
+                if (memcmp(data + inner + 4, "traf", 4) == 0) {
+                    qint64 t = inner + 8;
+                    while (t + 8 <= inner + qint64(innerSize)) {
+                        const quint64 childSize = readBe(data + t, 4);
+                        if (childSize < 8)
+                            break;
+                        if (memcmp(data + t + 4, "tfdt", 4) == 0 && t + 12 <= size) {
+                            const quint8 version = quint8(data[t + 8]);
+                            const int width = version == 1 ? 8 : 4;
+                            if (t + 12 + width <= size) {
+                                char *value = data + t + 12;
+                                quint64 v = readBe(value, width);
+                                if (!haveBase) {
+                                    base = v;
+                                    haveBase = true;
+                                }
+                                v = v >= base ? v - base : 0;
+                                writeBe(value, width, v);
+                            }
+                        }
+                        t += qint64(childSize);
+                    }
+                }
+                if (innerSize < 8)
+                    break;
+                inner += qint64(innerSize);
+            }
+        }
+        pos = next;
+    }
+}
+
+
+class CmafFeeder;
+
+// Holds the first media segment of every rendition until all of them are
+// ready, so the sound and the picture start on the same wall clock. Measured
+// without this: the audio segments are much smaller, their first one was
+// pushed 211 ms before the video's, and the sound led the picture by that much
+// for the whole run (both timelines ran at exactly 100.000 % afterwards).
+class CmafStartGate : public QObject
+{
+public:
+    explicit CmafStartGate(QObject *parent = nullptr) : QObject(parent)
+    {
+        m_timer.setSingleShot(true);
+        connect(&m_timer, &QTimer::timeout, this, [this]() { releaseAll(); });
+    }
+
+    void add(CmafFeeder *feeder)
+    {
+        m_feeders.append(feeder);
+        ++m_expected;
+    }
+    void ready(CmafFeeder *feeder);
+    void releaseAll();
+    bool released() const { return m_released; }
+
+private:
+    QList<CmafFeeder *> m_feeders;
+    QList<CmafFeeder *> m_ready;
+    QTimer m_timer;
+    int m_expected = 0;
+    bool m_released = false;
+};
+
+class CmafFeeder : public QObject
+{
+public:
+    CmafFeeder(QNetworkAccessManager *net, const QString &playlist,
+               GstElement *appsrc, const QString &label,
+               CmafStartGate *gate = nullptr, QObject *parent = nullptr)
+        : QObject(parent), m_net(net), m_playlist(QUrl(playlist)),
+          m_appsrc(appsrc), m_label(label), m_gate(gate)
+    {
+        gst_object_ref(m_appsrc);
+        m_timer.setSingleShot(true);
+        connect(&m_timer, &QTimer::timeout, this, &CmafFeeder::fetchPlaylist);
+    }
+
+    ~CmafFeeder() override
+    {
+        m_timer.stop();
+        if (m_reply)
+            m_reply->abort();
+        gst_object_unref(m_appsrc);
+    }
+
+    void start()
+    {
+        // Time format: qtdemux then ignores each fragment's tfdt (an absolute
+        // media time that a sink would wait for) and uses the running time
+        // pushed below.
+        g_object_set(m_appsrc,
+                     "format", GST_FORMAT_TIME,
+                     "is-live", TRUE,
+                     "do-timestamp", FALSE,
+                     "max-bytes", guint64(16) * 1024 * 1024,
+                     "block", FALSE,
+                     nullptr);
+        qInfo("kodi-gst-player: %s feeder: %s", m_label.toUtf8().constData(),
+              m_playlist.toString().toUtf8().constData());
+        fetchPlaylist();
+    }
+
+    qint64 fedSegments() const { return m_fed; }
+
+private:
+    QNetworkRequest requestFor(const QUrl &url) const
+    {
+        QNetworkRequest request(url);
+        request.setHeader(QNetworkRequest::UserAgentHeader,
+                          QStringLiteral("Mozilla/5.0 (X11; Linux x86_64) "
+                                         "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                         "Chrome/126.0 Safari/537.36"));
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             QNetworkRequest::NoLessSafeRedirectPolicy);
+        return request;
+    }
+
+    void schedule(int ms)
+    {
+        if (!m_timer.isActive())
+            m_timer.start(ms);
+    }
+
+    void fetchPlaylist()
+    {
+        // A segment fetch uses the same busy flag. Returning here without a new
+        // timer would end the playlist refresh for good - measured: the picture
+        // played its first three segments and then froze at 0 fps. Ask again
+        // instead; the single-shot timer is idle by now.
+        if (m_busy) {
+            schedule(500);
+            return;
+        }
+        m_busy = true;
+        m_reply = m_net->get(requestFor(m_playlist));
+        connect(m_reply, &QNetworkReply::finished, this, [this]() {
+            QNetworkReply *reply = m_reply;
+            m_reply = nullptr;
+            m_busy = false;
+            handlePlaylist(reply);
+            reply->deleteLater();
+        });
+    }
+
+    void handlePlaylist(QNetworkReply *reply)
+    {
+        if (reply->error() != QNetworkReply::NoError) {
+            if (++m_failures > 10) {
+                qWarning("kodi-gst-player: %s feeder: giving up on the playlist (%s)",
+                         m_label.toUtf8().constData(),
+                         reply->errorString().toUtf8().constData());
+                return;
+            }
+            schedule(2000);
+            return;
+        }
+        m_failures = 0;
+        const QString text = QString::fromUtf8(reply->readAll());
+        if (!text.contains(QLatin1String("#EXTM3U"))) {
+            schedule(2000);
+            return;
+        }
+
+        QString initUri;
+        qint64 sequence = 0;
+        int targetMs = m_targetMs;
+        QList<QUrl> segments;
+        QList<qint64> durations;
+        double pending = 0.0;
+        const QRegularExpression uriRe(QStringLiteral("URI=\"([^\"]+)\""));
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        for (const QString &raw : lines) {
+            const QString line = raw.trimmed();
+            if (line.startsWith(QLatin1String("#EXT-X-MEDIA-SEQUENCE:")))
+                sequence = line.mid(22).toLongLong();
+            else if (line.startsWith(QLatin1String("#EXT-X-TARGETDURATION:")))
+                targetMs = qMax(1000, line.mid(22).toInt() * 1000);
+            else if (line.startsWith(QLatin1String("#EXT-X-MAP:"))) {
+                const auto match = uriRe.match(line);
+                if (match.hasMatch())
+                    initUri = match.captured(1);
+            } else if (line.startsWith(QLatin1String("#EXTINF:"))) {
+                pending = line.mid(8).section(QLatin1Char(','), 0, 0).toDouble();
+            } else if (!line.isEmpty() && !line.startsWith(QLatin1Char('#'))) {
+                segments.append(m_playlist.resolved(QUrl(line)));
+                durations.append(qint64(pending * 1000000000.0));
+                pending = 0.0;
+            }
+        }
+        m_targetMs = targetMs;
+        if (!initUri.isEmpty())
+            initUri = m_playlist.resolved(QUrl(initUri)).toString();
+        if (initUri != m_initUri) {
+            m_initUri = initUri;
+            m_init.clear();
+        }
+
+        // The live edge only: on the first playlist take the last three
+        // segments (SVT 1's window is 32 s), then only what is newer than what
+        // has already been fed.
+        qsizetype first = 0;
+        if (m_lastSequence < 0)
+            first = qMax<qsizetype>(0, segments.size() - 3);
+        for (qsizetype i = first; i < segments.size(); ++i) {
+            const qint64 seq = sequence + i;
+            if (seq <= m_lastSequence)
+                continue;
+            m_segments.append(segments.at(i));
+            m_durations.append(durations.at(i));
+        }
+        if (!segments.isEmpty())
+            m_lastSequence = sequence + segments.size() - 1;
+        schedule(qMax(1000, m_targetMs / 2));
+        fetchNext();
+    }
+
+    void fetchNext()
+    {
+        if (m_busy)
+            return;
+        if (!m_initUri.isEmpty() && m_init.isEmpty()) {
+            m_busy = true;
+            m_reply = m_net->get(requestFor(QUrl(m_initUri)));
+            connect(m_reply, &QNetworkReply::finished, this, [this]() {
+                QNetworkReply *reply = m_reply;
+                m_reply = nullptr;
+                m_busy = false;
+                if (reply->error() == QNetworkReply::NoError) {
+                    m_init = reply->readAll();
+                    push(m_init, 0);
+                }
+                reply->deleteLater();
+                fetchNext();
+            });
+            return;
+        }
+        if (m_segments.isEmpty())
+            return;
+        const QUrl url = m_segments.takeFirst();
+        const qint64 duration = m_durations.isEmpty() ? 0 : m_durations.takeFirst();
+        m_busy = true;
+        m_reply = m_net->get(requestFor(url));
+        connect(m_reply, &QNetworkReply::finished, this, [this, duration]() {
+            QNetworkReply *reply = m_reply;
+            m_reply = nullptr;
+            m_busy = false;
+            if (reply->error() == QNetworkReply::NoError) {
+                m_failures = 0;
+                push(reply->readAll(), duration);
+            } else if (++m_failures > 10) {
+                qWarning("kodi-gst-player: %s feeder: giving up on the segments (%s)",
+                         m_label.toUtf8().constData(),
+                         reply->errorString().toUtf8().constData());
+                reply->deleteLater();
+                return;
+            }
+            reply->deleteLater();
+            fetchNext();
+        });
+    }
+
+    void push(const QByteArray &bytes, qint64 durationNs)
+    {
+        if (bytes.isEmpty())
+            return;
+        // The first media segment is held until the other rendition has its
+        // own, so both start together. The init segment (duration 0) goes
+        // through at once: it carries no picture or sound.
+        if (m_gate && !m_released && durationNs > 0) {
+            m_held.append(qMakePair(bytes, durationNs));
+            m_gate->ready(this);
+            return;
+        }
+        pushNow(bytes, durationNs);
+    }
+
+public:
+    // Called by the gate when every rendition has a first segment ready.
+    void releaseHeld()
+    {
+        m_released = true;
+        const QList<QPair<QByteArray, qint64>> held = m_held;
+        m_held.clear();
+        for (const auto &entry : held)
+            pushNow(entry.first, entry.second);
+        fetchNext();
+    }
+
+private:
+    void pushNow(const QByteArray &bytes, qint64 durationNs)
+    {
+        if (bytes.isEmpty())
+            return;
+        if (durationNs > 0 && !m_firstMediaLogged) {
+            m_firstMediaLogged = true;
+            if (qgetenv("YTGST_DEBUG_FPS") == "1")
+                qInfo("kodi-gst-player: %s first media pushed at wall %lld ms, pts %lld",
+                      m_label.toUtf8().constData(),
+                      static_cast<long long>(QDateTime::currentMSecsSinceEpoch()),
+                      static_cast<long long>(m_pts / GST_MSECOND));
+        }
+        // The fragment's own media time is rebased first (see rebaseTfdt()).
+        QByteArray rebased = bytes;
+        rebaseTfdt(rebased, m_tfdtBase, m_haveTfdtBase);
+        GstBuffer *buffer = gst_buffer_new_memdup(rebased.constData(), gsize(rebased.size()));
+        if (!buffer)
+            return;
+        GST_BUFFER_PTS(buffer) = m_pts;
+        if (durationNs > 0) {
+            GST_BUFFER_DURATION(buffer) = durationNs;
+            m_pts += durationNs;
+        }
+        if (gst_app_src_push_buffer(GST_APP_SRC(m_appsrc), buffer) != GST_FLOW_OK)
+            qWarning("kodi-gst-player: %s feeder: the pipeline refused a buffer",
+                     m_label.toUtf8().constData());
+        ++m_fed;
+    }
+
+    QNetworkAccessManager *m_net = nullptr;
+    QUrl m_playlist;
+    GstElement *m_appsrc = nullptr;
+    QString m_label;
+    CmafStartGate *m_gate = nullptr;
+    QList<QPair<QByteArray, qint64>> m_held;
+    bool m_released = false;
+    bool m_firstMediaLogged = false;
+    QTimer m_timer;
+    QPointer<QNetworkReply> m_reply;
+    QString m_initUri;
+    QByteArray m_init;
+    QList<QUrl> m_segments;
+    QList<qint64> m_durations;
+    qint64 m_lastSequence = -1;
+    quint64 m_tfdtBase = 0;
+    bool m_haveTfdtBase = false;
+    qint64 m_pts = 0;
+    qint64 m_fed = 0;
+    int m_targetMs = 3200;
+    int m_failures = 0;
+    bool m_busy = false;
+};
+
+
+void CmafStartGate::ready(CmafFeeder *feeder)
+{
+    if (!m_ready.contains(feeder))
+        m_ready.append(feeder);
+    if (!m_timer.isActive())
+        m_timer.start(3000);
+    if (m_ready.size() >= m_expected)
+        releaseAll();
+}
+
+void CmafStartGate::releaseAll()
+{
+    if (m_released)
+        return;
+    m_released = true;
+    m_timer.stop();
+    for (CmafFeeder *feeder : m_feeders)
+        feeder->releaseHeld();
+}
+
 void Player::play(const QString &videoId)
 {
     if (videoId.isEmpty())
         return;
 
     m_videoId = videoId;
+    startAt(QStringLiteral("https://www.youtube.com/watch?v=%1").arg(videoId));
+}
+
+// Resolves the film at a page address - an IPTV channel entry, or any site
+// yt-dlp knows. There the address is the film's own name, so yt-dlp gets it
+// unchanged, and replay uses that same name (see replayCurrent()).
+void Player::playAddress(const QString &address)
+{
+    if (address.isEmpty())
+        return;
+
+    m_videoId = address;
+    startAt(address);
+}
+
+// The resolve the two above share: whatever names the film - a watch id turned
+// into its watch address, or the address of another site's page - the panel
+// lets go of the old film and asks yt-dlp for the new one.
+void Player::startAt(const QString &watchUrl)
+{
     m_localFile = false;
+    m_muxedStream = false;
     disposePipeline();
 
     if (!qFuzzyCompare(m_rate, 1.0)) {
@@ -480,7 +974,7 @@ void Player::play(const QString &videoId)
         emit rateChanged();
     }
 
-    m_watchUrl = QStringLiteral("https://www.youtube.com/watch?v=%1").arg(videoId);
+    m_watchUrl = watchUrl;
     m_pendingSeek = -1;
 
     if (m_subtitleReply) {
@@ -504,15 +998,194 @@ void Player::play(const QString &videoId)
     requestUrls();
 }
 
-// Plays a file that is already on the disk - the case Kodi hands the player
-// through its external-player rule. There is no yt-dlp and no network here:
-// the container is opened by filesrc, and its picture pad and its sound pad
-// come out of the one qtdemux, so the two streams share a clock, a base time
-// and a set of seeks by construction (see buildPipeline()).
+// The YouTube film a Kodi hand-off belongs to, or empty.
+//
+// The address the YouTube addon resolves is signed for the iOS client, and the
+// headers that signature expects are written into the address itself
+// ("/range/0-|Accept=.../User-Agent/.../X-YouTube-Client-Name/5"). Measured on
+// the board: a request replaying every one of them still answers 400 Bad
+// Request, so that address is shaped for inputstream.adaptive and not for a
+// plain HTTP source. What it does carry is the watch page it was minted for, in
+// its "/Referer/<url-encoded watch address>" part. That is the film's own name,
+// and the player can fetch the film under it the way the panel always has -
+// yt-dlp - and decode it through the same VPU pipeline.
+static QString youtubeIdFromAddress(const QString &address)
+{
+    const QString decoded = QUrl::fromPercentEncoding(address.toUtf8());
+    static const QRegularExpression watch(
+        QStringLiteral("(?:watch\\?v=|youtu\\.be/|/(?:shorts|live|embed)/)"
+                       "([A-Za-z0-9_-]{11})"));
+    const QRegularExpressionMatch match = watch.match(decoded);
+    if (!match.hasMatch())
+        return QString();
+    return match.captured(1);
+}
+
+// Tells an IPTV channel entry - the page of a broadcaster yt-dlp resolves -
+// from an address that is itself the stream. A direct stream ends in a container
+// name (.m3u8, .mp4, .mpd, .ts...) or is a signed manifest; a page does not,
+// and a broadcaster's stream address expires (measured: the Dailymotion live
+// window answers 402 s of 720p25 h264, then moves on), so a list can only
+// carry the page.
+static bool isSitePageAddress(const QString &address)
+{
+    const QUrl url(address);
+    if (url.scheme() != QLatin1String("http") && url.scheme() != QLatin1String("https"))
+        return false;
+    static const QRegularExpression container(
+        QStringLiteral("\\.(m3u8|mpd|mp4|mkv|webm|mov|m4v|ts|m2ts|mp3|m4a|aac)(\\?|$)"));
+    if (container.match(url.path()).hasMatch())
+        return false;
+    if (url.path().contains(QStringLiteral("manifest")))
+        return false;
+    return true;
+}
+
+// Plays a film Kodi asks for: either one that is already on the disk, or the
+// address its YouTube plugin resolved. There is no yt-dlp and no resolving
+// here - the plugin did that work and handed the playable address over the same
+// external-player rule. For a file the container is opened by filesrc; for a
+// stream by souphttpsrc; either way one demuxer gives out the picture pad and
+// the sound pad, so the two streams share a clock, a base time and a set of
+// seeks by construction (see buildPipeline()).
+
+// A remote .m3u8: fetch it once, take the rung the panel asks for and the sound
+// rendition the master names, and tell CMAF from MPEG-TS by EXT-X-MAP. The
+// master is a list of rungs (RESOLUTION=WxH followed by the media playlist) and
+// of renditions (EXT-X-MEDIA TYPE=AUDIO); the media playlist is the one that
+// says how the segments are packaged.
+void Player::resolvePlaylists(const QString &address)
+{
+    m_cmafVideo = false;
+    m_cmafAudio = false;
+    m_cmafVideoPlaylist.clear();
+    m_cmafAudioPlaylist.clear();
+
+    const QUrl masterUrl(address);
+    const QByteArray body = fetchPlaylistText(m_net, masterUrl, 8000);
+    if (body.isEmpty())
+        return;
+    const QString text = QString::fromUtf8(body);
+
+    QString mediaUrl = address;
+    QString audioUrl;
+    int chosenHeight = 0;
+    if (text.contains(QLatin1String("#EXT-X-STREAM-INF"))) {
+        const QRegularExpression resolutionRe(QStringLiteral("RESOLUTION=(\\d+)x(\\d+)"));
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        int bestHeight = -1;
+        QString bestUri;
+        for (int i = 0; i < lines.size(); ++i) {
+            const QString line = lines.at(i).trimmed();
+            if (!line.startsWith(QLatin1String("#EXT-X-STREAM-INF")))
+                continue;
+            int height = 0;
+            const auto match = resolutionRe.match(line);
+            if (match.hasMatch())
+                height = match.captured(2).toInt();
+            QString uri;
+            for (int j = i + 1; j < lines.size(); ++j) {
+                const QString next = lines.at(j).trimmed();
+                if (next.isEmpty() || next.startsWith(QLatin1Char('#')))
+                    continue;
+                uri = next;
+                break;
+            }
+            if (uri.isEmpty())
+                continue;
+            if (height <= m_requestedHeight && height > bestHeight) {
+                bestHeight = height;
+                bestUri = uri;
+                chosenHeight = height;
+            }
+        }
+        if (!bestUri.isEmpty())
+            mediaUrl = masterUrl.resolved(QUrl(bestUri)).toString();
+
+        // The sound: the DEFAULT audio rendition, else the first one.
+        const QRegularExpression mediaRe(QStringLiteral("#EXT-X-MEDIA:([^\\n]*)"));
+        const QRegularExpression uriRe(QStringLiteral("URI=\"([^\"]+)\""));
+        auto it = mediaRe.globalMatch(text);
+        QString firstAudio;
+        while (it.hasNext()) {
+            const QString attrs = it.next().captured(1);
+            if (!attrs.contains(QLatin1String("TYPE=AUDIO")))
+                continue;
+            const auto uriMatch = uriRe.match(attrs);
+            if (!uriMatch.hasMatch())
+                continue;
+            const QString uri = uriMatch.captured(1);
+            if (firstAudio.isEmpty())
+                firstAudio = uri;
+            if (attrs.contains(QLatin1String("DEFAULT=YES"))) {
+                audioUrl = uri;
+                break;
+            }
+        }
+        if (audioUrl.isEmpty())
+            audioUrl = firstAudio;
+        if (!audioUrl.isEmpty())
+            audioUrl = masterUrl.resolved(QUrl(audioUrl)).toString();
+    }
+
+    const bool mediaIsAddress = mediaUrl == address;
+    const QString mediaText = mediaIsAddress
+        ? text : QString::fromUtf8(fetchPlaylistText(m_net, QUrl(mediaUrl), 8000));
+    if (mediaText.contains(QLatin1String("#EXT-X-MAP"))) {
+        m_cmafVideo = true;
+        m_cmafVideoPlaylist = mediaUrl;
+        m_videoUrl = mediaUrl;
+        qInfo("kodi-gst-player: playlist %s is CMAF, %dp chosen, fed to qtdemux",
+              QUrl(mediaUrl).fileName().toUtf8().constData(), chosenHeight);
+        if (!audioUrl.isEmpty()) {
+            m_cmafAudio = true;
+            m_cmafAudioPlaylist = audioUrl;
+            m_audioUrl = audioUrl;
+            qInfo("kodi-gst-player: sound rendition %s is fed the same way",
+                  QUrl(audioUrl).fileName().toUtf8().constData());
+        }
+    } else if (!mediaIsAddress) {
+        // An MPEG-TS rung: hand hlsdemux the exact variant, not the master, so
+        // it cannot pick a smaller one.
+        m_videoUrl = mediaUrl;
+        m_audioUrl = mediaUrl;
+    }
+}
+
 void Player::playFile(const QString &path)
 {
     if (path.isEmpty())
         return;
+
+    // Everything from here to the hand-back is a Kodi session (see
+    // m_kodiSession): the end of the film closes the player.
+    m_kodiSession = true;
+
+    // Kodi drives this window, so nobody can click its resolution menu: the
+    // panel's 480p default would silently cap the film, which is exactly what
+    // "resolved 231 m3u8_native 480p 30 fps" measured. A Kodi film asks for
+    // the seat's own panel rung instead, 1080p60; YTGST_HEIGHT still wins.
+    if (qgetenv("YTGST_HEIGHT").isEmpty())
+        m_requestedHeight = 1080;
+
+    // An address signed for inputstream.adaptive names its film in the watch
+    // page it was minted for; that name is what the player can fetch.
+    const QString youtubeId = youtubeIdFromAddress(path);
+    if (!youtubeId.isEmpty()) {
+        qInfo("kodi-gst-player: the address names youtube film %s, resolving it",
+              youtubeId.toUtf8().constData());
+        play(youtubeId);
+        return;
+    }
+
+    // An IPTV channel entry names its broadcaster's page, not the stream behind
+    // it; yt-dlp knows the site, so the film is resolved and decoded on the VPU.
+    if (isSitePageAddress(path)) {
+        qInfo("kodi-gst-player: the address names the %s site page, resolving it",
+              QUrl(path).host().toUtf8().constData());
+        playAddress(path);
+        return;
+    }
 
     m_videoId = path;
     disposePipeline();
@@ -543,13 +1216,41 @@ void Player::playFile(const QString &path)
         emit subtitleLanguageChanged();
     }
 
-    m_localFile = true;
+    // Two shapes of the one argument. A path on the disk: filesrc, and the
+    // container's own demuxer (qtdemux for an mp4) hands out both pads. An
+    // address: souphttpsrc, and for YouTube the MPEG-TS segments of an HLS
+    // variant carry both pads as they arrive from tsdemux.
+    const QUrl streamUrl(path);
+    const bool remote = streamUrl.isValid()
+        && (streamUrl.scheme() == QLatin1String("http")
+            || streamUrl.scheme() == QLatin1String("https"));
+    m_localFile = !remote;
+    m_muxedStream = remote;
     m_videoUrl = path;
-    // The sound is in the same file: the audio chain reads its pad from the
+    // The sound is in the same container: the audio chain reads its pad from the
     // picture's own demuxer, and this value only says "there is a sound".
     m_audioUrl = path;
-    m_videoProtocol.clear();
-    m_audioProtocol.clear();
+    if (remote) {
+        // hlsdemux unwraps a playlist, and a plain mp4 over HTTP goes to qtdemux;
+        // these are the two names yt-dlp gives its own formats, see
+        // formatForHeight(), and the same prefixes are matched there.
+        const QString address = path.toLower();
+        const bool playlist = address.contains(QLatin1String("m3u8"))
+            || address.contains(QLatin1String("hls"));
+        m_videoProtocol = playlist ? QStringLiteral("m3u8_native")
+                                   : QStringLiteral("https");
+        m_audioProtocol = m_videoProtocol;
+        qInfo("kodi-gst-player: a stream from %s, read as %s",
+              streamUrl.host().toUtf8().constData(),
+              m_videoProtocol.toUtf8().constData());
+        // A playlist is read here first: the rung and the sound rendition are
+        // chosen by name, and EXT-X-MAP tells the CMAF packaging from MPEG-TS.
+        if (playlist)
+            resolvePlaylists(path);
+    } else {
+        m_videoProtocol.clear();
+        m_audioProtocol.clear();
+    }
     m_resolutions.clear();
     emit resolutionsChanged();
     m_resolution = 0;
@@ -907,8 +1608,12 @@ void Player::togglePlayPause()
     // pipeline for the video that was loaded, which is also what brings the
     // waylandsink window back if it was closed.
     if (!m_pipeline) {
-        if (!m_videoId.isEmpty())
-            play(m_videoId);
+        if (!m_videoId.isEmpty()) {
+            if (m_videoId.contains(QLatin1String("://")))
+                playAddress(m_videoId);
+            else
+                play(m_videoId);
+        }
         return;
     }
     const GstState state = GST_STATE(m_pipeline);
@@ -1150,8 +1855,9 @@ void Player::updateProgress()
             }
         }
         // The bar draws itself only once a length is known, so say whether the
-        // container of a file on the disk answered at all.
-        if (m_localFile && !m_durationLogged && m_duration > 0) {
+        // container answered at all - filesrc's, or the playlist of an HLS
+        // variant, which carries the length of the whole film.
+        if ((m_localFile || m_muxedStream) && !m_durationLogged && m_duration > 0) {
             m_durationLogged = true;
             qInfo("kodi-gst-player: length of the film: %lld ms",
                   static_cast<long long>(m_duration));
@@ -1318,6 +2024,15 @@ void Player::handleFetchOutput()
         m_videoProtocol = obj.value(QStringLiteral("protocol")).toString();
     }
 
+    // Says what the resolve actually chose. formatForHeight() asks for 50 fps
+    // or more first; this line is how a play is confirmed to have got it, and
+    // says which of the fallbacks was taken when it did not.
+    const QJsonObject chosen = requested.size() >= 2 ? requested.at(0).toObject() : obj;
+    qInfo("kodi-gst-player: resolved %s %s %dp %g fps",
+          chosen.value(QStringLiteral("format_id")).toString().toUtf8().constData(),
+          m_videoProtocol.toUtf8().constData(), actualHeight,
+          chosen.value(QStringLiteral("fps")).toDouble());
+
     m_loading = false;
     emit loadingChanged();
 
@@ -1482,14 +2197,25 @@ void Player::buildPipeline()
         ? QStringLiteral(YTGST_VIDEO_DECODER)
         : QString::fromLocal8Bit(decoderOverride);
 
-    const bool hls = m_videoProtocol.startsWith(QLatin1String("m3u8"));
+    const bool hls = m_videoProtocol.startsWith(QLatin1String("m3u8"))
+        && !m_cmafVideo;
     // A film that is already on the disk (the Kodi case, see playFile()): no
     // HTTP session, no playlist - filesrc reads the file and qtdemux sniffs
     // the container, exactly the pipeline that was measured on the board at
     // 1080p60 through v4l2slh264dec.
     const bool localFile = m_localFile;
+    // A stream address from the network that carries picture and sound in the
+    // same segments (also the Kodi case, through playFile()): souphttpsrc on
+    // the front, and the sound pad is still taken from the picture's own demux
+    // instead of being fetched a second time, which is what the yt-dlp pair
+    // above has to do.
+    const bool muxed = m_muxedStream;
     GstElement *vplay = gst_bin_new("vplay");
-    GstElement *vsrc = gst_element_factory_make(localFile ? "filesrc" : "souphttpsrc", "vsrc");
+    // A CMAF stream is fed by a CmafFeeder into an appsrc (see above): the
+    // fragments are fetched and pushed here because this GStreamer has no fMP4
+    // demuxer for hlsdemux to hand them to.
+    GstElement *vsrc = gst_element_factory_make(
+        localFile ? "filesrc" : (m_cmafVideo ? "appsrc" : "souphttpsrc"), "vsrc");
     GstElement *vdemux = gst_element_factory_make(hls ? "hlsdemux" : "qtdemux", "vdemux");
     GstElement *vtsdemux = hls ? gst_element_factory_make("tsdemux", "vtsdemux") : nullptr;
     // The queue between the demux and the parser matches youtube-play.sh; it
@@ -1530,6 +2256,13 @@ void Player::buildPipeline()
 
     if (localFile) {
         g_object_set(vsrc, "location", m_videoUrl.toUtf8().constData(), nullptr);
+    } else if (m_cmafVideo) {
+        // The feeder sets format/is-live when it starts; the caps are what
+        // qtdemux's sink takes for a fragmented MP4 stream.
+        GstCaps *cmafCaps = gst_caps_new_simple("video/quicktime", "variant",
+                                                G_TYPE_STRING, "iso", nullptr);
+        g_object_set(vsrc, "caps", cmafCaps, nullptr);
+        gst_caps_unref(cmafCaps);
     } else {
         g_object_set(vsrc, "location", m_videoUrl.toUtf8().constData(),
                      "user-agent",
@@ -1599,13 +2332,20 @@ void Player::buildPipeline()
     GstElement *vbin = vplay;
     gst_bin_add(GST_BIN(m_pipeline), vplay);
 
-    // === AUDIO of a file on the disk: the picture's own demuxer ===
-    // The sound of a local mp4 sits in the same container, so this branch adds
-    // its chain to the video bin and takes the second pad of vdemux. One
-    // demuxer means one set of seeks: pause, rate and a bar drag move picture
-    // and sound together by construction, which is what the two-window YtGst
-    // design gets from one shared pipeline.
-    if (localFile) {
+    // A CMAF stream is fed by two feeders. Their first segments are held until
+    // both are ready, so the picture and the sound start on the same wall
+    // clock (see CmafStartGate).
+    if (m_cmafVideo || m_cmafAudio)
+        m_cmafGate = new CmafStartGate(this);
+
+    // === AUDIO taken from the picture's own demuxer ===
+    // The sound of a file on the disk sits in the same container, and so does
+    // the sound of an HLS variant of the stream address YouTube resolves to:
+    // in both cases this branch adds its chain to the video bin and takes the
+    // second pad of the demuxer. One demuxer means one set of seeks: pause,
+    // rate and a bar drag move picture and sound together by construction,
+    // which is what the two-window YtGst design gets from one shared pipeline.
+    if ((localFile || muxed) && !m_cmafAudio) {
         if (!prepareSoundServer()) {
             // No sound server could be found (see prepareSoundServer()). Say why
             // there is no sound and play the picture alone.
@@ -1634,12 +2374,16 @@ void Player::buildPipeline()
                 g_object_set(acaps, "caps", audioCaps, nullptr);
                 gst_caps_unref(audioCaps);
 
-                // The sound is on the disk already, so there is no fetch to
-                // hide: one second ahead of the decoder is enough slack.
+                // A film on the disk has no fetch to hide, so one second ahead
+                // of the decoder is enough slack. A stream over HTTP does: a
+                // segment fetch that hiccups, the CDN taking a second or two,
+                // then costs buffered seconds instead of the picture (see the
+                // video queue above, which takes the same decision at 10 s).
                 g_object_set(aqueue,
                              "max-size-buffers", guint(0),
                              "max-size-bytes", guint(0),
-                             "max-size-time", guint64(1) * GST_SECOND,
+                             "max-size-time",
+                             guint64(localFile ? 1 : 5) * GST_SECOND,
                              nullptr);
 
                 for (GstElement *element : {aqueue, adecode, aconvert, aresample,
@@ -1653,8 +2397,13 @@ void Player::buildPipeline()
                     && gst_element_link(avolume, asink);
                 // The demuxer hands out the sound pad once it has read the
                 // container; onAudioPadAdded() is the audio half of the pair
-                // (onDemuxPadAdded() took the video pad for the decoder).
-                g_signal_connect(vdemux, "pad-added", G_CALLBACK(onAudioPadAdded), aqueue);
+                // (onDemuxPadAdded() took the video pad for the decoder). Which
+                // element that demuxer is depends on the container: qtdemux for
+                // a file on the disk, tsdemux for the MPEG-TS segments of an
+                // HLS stream - hlsdemux only ever announces one stream pad, and
+                // onHlsdemuxPadAdded() links that to tsdemux.
+                g_signal_connect(vtsdemux ? vtsdemux : vdemux,
+                                 "pad-added", G_CALLBACK(onAudioPadAdded), aqueue);
                 // decodebin autoplugs the audio decoder of the container.
                 g_signal_connect(adecode, "pad-added", G_CALLBACK(onDecodebinPadAdded),
                                  aconvert);
@@ -1703,9 +2452,12 @@ void Player::buildPipeline()
             // Both branches are in the one pipeline, so they share a clock, a
             // base time and a set of seeks: pause, rate and seeking need no
             // special care.
-            const bool audioHls = m_audioProtocol.startsWith(QLatin1String("m3u8"));
+            const bool audioCmaf = m_cmafAudio;
+            const bool audioHls = m_audioProtocol.startsWith(QLatin1String("m3u8"))
+                && !audioCmaf;
             GstElement *abin = gst_bin_new("aplay");
-            GstElement *asrc = gst_element_factory_make("souphttpsrc", "asrc");
+            GstElement *asrc = gst_element_factory_make(
+                audioCmaf ? "appsrc" : "souphttpsrc", "asrc");
             // A playlist is unwrapped by hlsdemux first; decodebin then
             // recognizes whatever the segments hold (MPEG-TS or fragmented
             // mp4) and autoplugs the demuxer that fits. A plain mp4/m4a URL
@@ -1743,11 +2495,12 @@ void Player::buildPipeline()
                              "max-size-time", guint64(5) * GST_SECOND,
                              nullptr);
 
-                g_object_set(asrc, "location", m_audioUrl.toUtf8().constData(),
-                             "user-agent",
-                             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-                             "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
-                             nullptr);
+                if (!audioCmaf)
+                    g_object_set(asrc, "location", m_audioUrl.toUtf8().constData(),
+                                 "user-agent",
+                                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                                 "(KHTML, like Gecko) Chrome/126.0 Safari/537.36",
+                                 nullptr);
 
                 gst_bin_add_many(GST_BIN(abin), asrc, aqueue, adecode, aconvert,
                                  aresample, acaps, avolume, asink, nullptr);
@@ -1783,9 +2536,59 @@ void Player::buildPipeline()
                         gst_object_unref(m_audioVolume);
                     m_audioVolume = GST_ELEMENT(gst_object_ref(avolume));
                     m_audioPlay = abin;
+                    // The sound's own probe, so the log carries both timelines:
+                    // a drift between them is the only way to see an A/V fault
+                    // that a screenshot cannot show. 240 AAC frames at 48 kHz
+                    // are 5.12 s, about two video reports. The pad is volume's
+                    // output: the sink itself may be a bin (autoaudiosink), and
+                    // its pad name is then not "sink".
+                    if (qgetenv("YTGST_DEBUG_FPS") == "1") {
+                        GstPad *pad = gst_element_get_static_pad(avolume, "src");
+                        if (pad) {
+                            gst_pad_add_probe(pad, GST_PAD_PROBE_TYPE_BUFFER,
+                                [](GstPad *, GstPadProbeInfo *info, gpointer data) -> GstPadProbeReturn {
+                                    Player *player = static_cast<Player *>(data);
+                                    const int count = player->m_audioSinkBuffers.fetch_add(1) + 1;
+                                    if (count == 1) {
+                                        const GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+                                        fprintf(stderr,
+                                                "kodi-gst-player: sound sink first buffer at wall %lld ms, pts %" GST_TIME_FORMAT "\n",
+                                                static_cast<long long>(QDateTime::currentMSecsSinceEpoch()),
+                                                GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
+                                    }
+                                    if ((count % 240) == 0) {
+                                        const GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+                                        fprintf(stderr,
+                                                "kodi-gst-player: sound sink %d buffers, last pts %" GST_TIME_FORMAT "\n",
+                                                count, GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
+                                    }
+                                    return GST_PAD_PROBE_OK;
+                                },
+                                this, nullptr);
+                            gst_object_unref(pad);
+                        }
+                    }
+                    if (audioCmaf) {
+                        auto *feeder = new CmafFeeder(m_net, m_cmafAudioPlaylist,
+                                                      asrc, QStringLiteral("sound"),
+                                                      m_cmafGate, this);
+                        m_feeders.append(feeder);
+                        if (m_cmafGate)
+                            m_cmafGate->add(feeder);
+                        feeder->start();
+                    }
                 }
             }
         }
+    }
+
+    if (m_cmafVideo) {
+        auto *feeder = new CmafFeeder(m_net, m_cmafVideoPlaylist, vsrc,
+                                      QStringLiteral("picture"), m_cmafGate, this);
+        m_feeders.append(feeder);
+        if (m_cmafGate)
+            m_cmafGate->add(feeder);
+        feeder->start();
     }
 
     attachSinkProbe(vbin);
@@ -1849,6 +2652,13 @@ void Player::attachSinkProbe(GstElement *videoBin)
                               // in updateProgress() prints the rate on the GUI
                               // thread, so a blocked GUI would make a healthy
                               // stream look stalled in the log.
+                              if (count == 1) {
+                                  const GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
+                                  fprintf(stderr,
+                                          "kodi-gst-player: video sink first buffer at wall %lld ms, pts %" GST_TIME_FORMAT "\n",
+                                          static_cast<long long>(QDateTime::currentMSecsSinceEpoch()),
+                                          GST_TIME_ARGS(GST_BUFFER_PTS(buffer)));
+                              }
                               if ((count % 120) == 0) {
                                   const GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
                                   fprintf(stderr,
@@ -1880,6 +2690,12 @@ void Player::attachSinkProbe(GstElement *videoBin)
 
 void Player::disposePipeline()
 {
+    // The gate holds pointers to the feeders and a timer; drop it first, then
+    // the feeders, whose appsrcs live in the pipeline.
+    delete m_cmafGate;
+    m_cmafGate = nullptr;
+    qDeleteAll(m_feeders);
+    m_feeders.clear();
     if (m_tick)
         m_tick->stop();
     if (m_videoSink) {
@@ -1952,12 +2768,12 @@ void Player::onBusMessage(GstBus *bus, GstMessage *msg, gpointer userData)
         }
         case GST_MESSAGE_EOS:
             self->stop();
-            // A film that is already on the disk has no next segment: its end
-            // is the end of the program, because Kodi waits for this process
-            // and stays hidden until it goes. A stream from the network can
-            // still be started again with the play button, so there it only
-            // stops.
-            if (self->m_localFile) {
+            // A film Kodi asked for - on the disk, or resolved from an address
+            // it handed over - has no next segment: its end is the end of the
+            // program, because Kodi waits for this process and stays hidden
+            // until it goes. A stream the panel asked for itself can still be
+            // started again with the play button, so there it only stops.
+            if (self->m_kodiSession) {
                 fprintf(stderr, "kodi-gst-player: the film ended, closing\n");
                 emit self->endOfStream();
             }
