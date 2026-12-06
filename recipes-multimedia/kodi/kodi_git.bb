@@ -180,6 +180,9 @@ SRC_URI = " \
     http://mirrors.kodi.tv/build-deps/sources/libudfread-1.1.2.tar.gz;unpack=false;sha512sum=3069feb5db40288beb5b112b285186162a704f0fdd3cf67a17fd4eeea015f2cfcfbb455b7aa7c3d79d00fd095a3fd11cffc7b121dce94d99c3b06a509a8977d2 \
     https://github.com/xbmc/libdvdread/archive/6.1.3-Next-Nexus-Alpha2-2.tar.gz;unpack=false;downloadfilename=libdvdread-6.1.3-Next-Nexus-Alpha2-2.tar.gz;sha512sum=629a41157d07b8ec0ea1fe89ae5ec48f63047472a862782b805c531ae31a0376fc4dc15175f8280c3ef91d7fa977bacebb1b51232640034a34bab2293210fc5e \
     https://github.com/xbmc/libdvdnav/archive/6.1.1-Next-Nexus-Alpha2-2.tar.gz;unpack=false;downloadfilename=libdvdnav-6.1.1-Next-Nexus-Alpha2-2.tar.gz;sha512sum=51e6fc033121241354a5f0b3fc9a430577ae3ff6bb7f31445aa548ef4893037fb80eea3b2c6774c81e9ebaf9c45e9b490c98c2c65eb38f9f7daba84b236f7e1d \
+    https://mirrors.kodi.tv/build-deps/sources/apache-groovy-binary-4.0.26.zip;unpack=false;sha512sum=60d1aea85008a438a9498178dc2137385653f1ea294e7e257959e9e0f94382e160e217e1090047c2a944e328cf46e8ebcfc4b015f7d0cb9f2fcf9d880c6c1344 \
+    https://mirrors.kodi.tv/build-deps/sources/commons-lang3-3.17.0-bin.tar.gz;unpack=false;sha512sum=8927a406a1bd084b548f89cf15fe4bc7567dcaa50ae8abae54e9c883c1574c648fcc8ad6c3abaa381dfbdf1801727ac5e6c4572063203a1dfac293d122282f05 \
+    https://mirrors.kodi.tv/build-deps/sources/commons-text-1.13.0-bin.tar.gz;unpack=false;sha512sum=a51667463e88b2d017c3baebb9bbe42c4e50cba96ffe19c89680e82002a4db8b9007daff75f8dbf8bf3725be13a3f03f3c2bc4e1f11e8e02dcab4408abdb44a1 \
 "
 SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 
@@ -213,10 +216,14 @@ inherit cmake
 # the `build-deps` QA warning that followed it. The package name alone is enough
 # and is what ../kodi-gst-player already does.
 
-# r0.86 stays: -DENABLE_PYTHON=ON was tried, measured, and is not taken (see
-# the comment above EXTRA_OECMAKE and PROOF.md beside this file), so this round
-# changes no byte of the package the seat already carries.
-PKGR = "r0.86"
+# r0.87 is the Python bindings compiled in: -DENABLE_PYTHON=ON with the target
+# 3.12.12 named explicitly, swig-native in DEPENDS, the Groovy/commons archives
+# this recipe fetches unpacked for the codegen classpath, and a JVM named to cmake
+# by the build's local.conf (this collection has no recipe for one). What changes
+# in the package is one thing: kodi.bin gains libpython among its DT_NEEDED
+# entries, which measured is exactly what the r0.86 binary lacks and what keeps
+# every Python addon from starting.
+PKGR = "r0.87"
 
 # Everything Kodi links that this collection has a recipe for, named
 # individually (waylandpp-native is named because Kodi's Wayland client is
@@ -337,6 +344,7 @@ DEPENDS = " \
     rapidjson \
     sqlite3 \
     spdlog \
+    swig-native \
     crossguid \
     taglib \
     wayland \
@@ -560,12 +568,25 @@ DEPENDS = " \
 # find_package(Python3 COMPONENTS Development) answered out of the NATIVE
 # sysroot (recipe-sysroot-native/usr/include/python3.12, 3.12.12), so
 # PYTHON_PATH - the variable Kodi's cmake/modules/FindPython.cmake documents -
-# has to point at the target sysroot first. What this collection can and cannot
-# put behind the switch is tabulated in PROOF.md beside this file: swig 4.2.1 is
-# in meta, the Groovy and commons archives are live on mirrors.kodi.tv with the
-# SHA512s Kodi itself carries, and a JVM is nowhere - no java/openjdk/groovy
-# recipe among the collection's 6417, and none on the build host. PROOF.md also
-# records the four moves that would take it deliberately.
+# has to point at the target sysroot first, and measured, pointing it there is
+# still not enough: cmake then takes the header from the native sysroot and the
+# library from the target one, a mixed 3.12 that would fail at the first import
+# rather than at the link, so the header and the library of the target 3.12.12
+# are named one by one in the flags below.
+#
+# Taking the switch, then, costs three things, and this recipe supplies two of
+# them. swig is in meta (4.2.1, native-capable) and is named in DEPENDS as
+# swig-native. The Groovy and commons archives Kodi's own hashes are fetched
+# through SRC_URI and unpacked by hand onto the classpath, because measured,
+# leaving them in Kodi's download directory does not satisfy the FetchContent
+# step the codegen file writes (that fault and its message are quoted below,
+# above do_configure:prepend). What this collection cannot supply is the JVM:
+# no java, openjdk or groovy recipe among the collection's 6417, and no java
+# on the build host either. So for this experiment a JVM is staged on the build
+# host and named to cmake twice - JAVA_HOME, which measured does NOT reach the
+# cmake task on its own, and -DJava_JAVA_EXECUTABLE, which does - both from the
+# build's local.conf. PROOF.md beside this file carries the measurements, and
+# the JVM stays the one input this layer cannot ship.
 EXTRA_OECMAKE = " \
     -DCORE_PLATFORM_NAME=wayland \
     -DAPP_RENDER_SYSTEM=gles \
@@ -597,7 +618,14 @@ EXTRA_OECMAKE = " \
     -DENABLE_UPNP=OFF \
     -DENABLE_EVENTCLIENTS=OFF \
     -DENABLE_ISO9660PP=OFF \
-    -DENABLE_PYTHON=OFF \
+    -DENABLE_PYTHON=ON \
+    -DPYTHON_PATH=${RECIPE_SYSROOT}${prefix} \
+    -DPython3_INCLUDE_DIR=${RECIPE_SYSROOT}${prefix}/include/python3.12 \
+    -DPython3_LIBRARY=${RECIPE_SYSROOT}${prefix}/lib/libpython3.12.so \
+    -DPython3_LIBRARY_RELEASE=${RECIPE_SYSROOT}${prefix}/lib/libpython3.12.so \
+    -Dgroovy_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/groovy-4.0.26 \
+    -Dapache-commons-lang_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/commons-lang3-3.17.0 \
+    -Dapache-commons-text_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/commons-text-1.13.0 \
     -DENABLE_X11=OFF \
     -DENABLE_GLX=OFF \
     -DENABLE_VDPAU=OFF \
@@ -619,6 +647,36 @@ EXTRA_OECMAKE = " \
 # already there against the hash it carries and returns before it builds a
 # URL, so a plain copy is enough: do_unpack has already left each file in
 # ${WORKDIR} under the name the downloader asks for.
+# Kodi's swig codegen puts three Java archives on a classpath, and its file
+# fetches them itself with FetchContent, whose populate pass runs during cmake's
+# configure. Measured, having the three archives already sitting in Kodi's own
+# download directory (the path Kodi's ArchSetup derives, under this recipe's
+# build directory) is not enough for that pass: nothing appears at
+# ${DEPENDS_PATH}/share/groovy/lib, ${DEPENDS_PATH}/share/java/lang or
+# .../share/java/text, cmake still builds the classpath out of those three
+# missing directories, and do_compile stops at the first binding it generates:
+#
+#   FAILED: build/swig/AddonModuleXbmcaddon.i.cpp
+#   Error: Could not find or load main class groovy.ui.GroovyMain
+#   Caused by: java.lang.ClassNotFoundException: groovy.ui.GroovyMain
+#
+# The same file names the way in, at its own comment above the three
+# FetchContent_Declare calls: "Default URL/Versions/Hashes to use unless
+# *_SOURCE_DIR are set for the relevant binary". So the three archives are
+# unpacked here under ${WORKDIR}/kodi-codegen-deps, each keeping the directory
+# of its own name the archive carries (groovy-4.0.26/lib/*.jar for the Groovy
+# one, the jars loose in the two commons ones), and those three directories are
+# handed to cmake by the three *_SOURCE_DIR flags in EXTRA_OECMAKE: the classpath
+# becomes ${groovy_SOURCE_DIR}/lib, ${apache-commons-lang_SOURCE_DIR} and
+# ${apache-commons-text_SOURCE_DIR}, and no part of the build reaches for a URL.
+do_configure:prepend() {
+    install -d ${WORKDIR}/kodi-codegen-deps
+    python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
+        "${WORKDIR}/apache-groovy-binary-4.0.26.zip" "${WORKDIR}/kodi-codegen-deps"
+    tar -xzf "${WORKDIR}/commons-lang3-3.17.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
+    tar -xzf "${WORKDIR}/commons-text-1.13.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
+}
+
 do_configure:append() {
     install -d ${B}/build/download
     for tarball in \

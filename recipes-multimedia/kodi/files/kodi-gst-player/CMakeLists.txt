@@ -25,7 +25,7 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Quick Network Widgets)
 
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-gl-1.0)
+pkg_check_modules(GST REQUIRED IMPORTED_TARGET gstreamer-1.0 gstreamer-gl-1.0 gstreamer-app-1.0)
 
 # The names of these flags are YtGst's, kept so a diff against that project
 # reads as the fork and not as a rename.

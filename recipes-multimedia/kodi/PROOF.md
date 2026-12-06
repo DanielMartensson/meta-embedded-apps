@@ -98,7 +98,7 @@ above it as the one package of those three this seat runs the sink from
 is what `../vpu-player` names too; that round is `Attempted 6309 tasks of which
 6291 didn't need to be rerun and all succeeded` with neither line in the log.
 
-## Why no Kodi plugin can start here, and what turning Python on would cost
+## Why no Kodi plugin could start here, and what turning Python on cost
 
 The YouTube plugin and Kodi's own bundled `service.xbmc.versioncheck` die at
 startup on the seat with the same two-line shape, and neither line carries a
@@ -113,9 +113,9 @@ cause:
 the pinned tree into `/usr/share/kodi/addons`, so the fault is not this layer's
 copy of the plugin. The shipped binary answers the rest: `readelf -d` on the
 r0.86 deb's `kodi.bin` (22 830 360 bytes) finds no `libpython` in its
-`DT_NEEDED` entries. The recipe builds Kodi with `-DENABLE_PYTHON=OFF`, over the
+`DT_NEEDED` entries. The r0.86 build carried `-DENABLE_PYTHON=OFF`, over the
 default its own `CMakeLists.txt` carries (line 79, `option(ENABLE_PYTHON ...
-ON)`), so no Python addon of any kind can start. Eight `addon.xml` files in the
+ON)`), so no Python addon of any kind could start then. Eight `addon.xml` files in the
 installed set name `xbmc.python`; seven import it, and the eighth is the marker
 itself:
 
@@ -163,13 +163,241 @@ Availability, measured on this collection:
 | Groovy 4.0.26, commons-lang3 3.17.0, commons-text 1.13.0 | live on `mirrors.kodi.tv/build-deps/sources/` (HTTP 302), pinned by the SHA512s Kodi's cmake carries |
 | a JVM | nothing: no `java`/`openjdk`/`groovy` recipe among the collection's 6417, and none on the build host |
 
-So the switch stays off, and this deb is what it is: Kodi without an embedded
-Python, which is why no Kodi plugin can start. Taking it deliberately would be
-four moves, in this order: a JVM on the build host, `swig-native` in DEPENDS,
-the three archives above in SRC_URI with Kodi's own hashes (placed in the
-download dir as the five build-dep tarballs already are), and `PYTHON_PATH` at
-the target sysroot. They are written down here so the next attempt starts from
-the measurements rather than from the failure.
+The four moves were then taken, in r0.87, and one of them needed correcting.
+Placing the three archives in Kodi's download directory the way the five build-dep
+tarballs are placed is not enough for this part of Kodi's cmake: its FetchContent
+pass populates during the configure step, measured leaves nothing at the three
+directories the classpath is built out of (`${DEPENDS_PATH}/share/groovy/lib`,
+`share/java/lang`, `share/java/text`), and do_compile stops at the first binding
+it generates:
+
+    FAILED: build/swig/AddonModuleXbmcaddon.i.cpp
+    Error: Could not find or load main class groovy.ui.GroovyMain
+    Caused by: java.lang.ClassNotFoundException: groovy.ui.GroovyMain
+
+The same file names the way in, above its three `FetchContent_Declare` calls:
+"Default URL/Versions/Hashes to use unless `*_SOURCE_DIR` are set for the
+relevant binary". So the recipe unpacks the three archives itself under
+`${WORKDIR}/kodi-codegen-deps`, each keeping the directory its archive carries,
+and names those three directories to cmake. Measured from the green round, the
+classpath ninja used, and how often the generator ran:
+
+    -cp .../kodi/21.3+git/kodi-codegen-deps/groovy-4.0.26/lib/*:...commons-lang3-3.17.0/*:...commons-text-1.13.0/*:...
+    groovy.ui.GroovyMain: 7 times in log.do_compile - Xbmcaddon, Xbmcdrm, Xbmcgui,
+    Xbmc, Xbmcplugin, Xbmcvfs, Xbmcwsgi
+
+What the package carries, read out of the deb before the seat saw it
+(`kodi_21.3+git0+a3a448d26b-r0.87_arm64.deb`, 23 165 136 bytes,
+`Tasks Summary: Attempted 6324 tasks of which 5736 didn't need to be rerun and
+all succeeded`, no QA warning line):
+
+    kodi.bin                              24 434 488 B   (r0.86: 22 830 360 B)
+    readelf -d | grep NEEDED              libpython3.12.so.1.0, among 46 entries
+
+so the interpreter is inside the shipped binary, and it is the target's own 3.12
+- the soname the seat already carries - because the header, the library and the
+library release are each named from `${RECIPE_SYSROOT}` rather than left to
+`find_package`, which measured takes the header out of the native sysroot and
+the library out of the target one. Two build-host notes belong to this round:
+this build has `INHERIT += "rm_work"`, so after the round the work directory holds
+only `temp/` and the task logs there are the evidence; and `JAVA_HOME` alone
+measured does not reach the cmake task, so the build's `local.conf` names the JVM
+twice - as `JAVA_HOME` and as `-DJava_JAVA_EXECUTABLE` - which keeps the JVM the
+one input this layer cannot ship.
+
+What Python did not settle at that time is worth keeping beside it: nothing in
+that round says a Python plugin can play a film on this panel.
+
+## Playing inside Kodi, measured at last
+
+Three measurements close the question that section leaves open.
+
+**This rig was cut off when most of this section was written, and is not now.**
+At 02:13 the seat resolved no public name: `https://www.youtube.com/generate_204`
+and `https://www.google.com/generate_204` each ended in `Temporary failure in
+name resolution` after 20 s, its whole routing table was `eth0` to the gateway
+`192.168.1.1` inside `192.168.1.0/24` (a LAN ping to 192.168.1.35 answered in
+74.7 ms, a ping to 8.8.8.8 answered nothing), and the build host failed the same
+way on `api.github.com`. At 14:07 the same probes answered: `www.youtube.com`
+resolved in 0.0 s to 142.251.157.4 and `https://www.youtube.com/generate_204`
+returned **204**, so the plugin's play path could be measured. The paragraphs
+below keep the cut-off numbers because they explain the plugin's own
+`Other.playback_failed` event; the section after them is what the same play does
+now that there is a network.
+
+Asked to play anyway, the plugin reports its own failure, seen on Kodi's JSON-RPC
+event stream:
+
+    {"jsonrpc":"2.0","method":"Other.playback_failed","params":{"data":{"video_id":"aqz-KE-bpKQ"},"sender":"plugin.video.youtube"}}
+
+Python is no longer the wall; the network is.
+
+**Kodi's own player, on the known 1080p60 control.** Kodi was handed
+`http://127.0.0.1:8000/timer60-a44100.mp4` - a `python3 -m http.server` on its
+own loopback, so no name resolution is involved - and opened it:
+
+    ffmpeg[0x36dd12f0]: Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'http://127.0.0.1:8000/timer60-a44100.mp4'
+    ffmpeg[0x36dd12f0]:   Stream #0:0[0x1](und): Video: h264 (Constrained Baseline) (avc1 / 0x31637661), yuv420p(progressive), 1920x...
+
+software decode, no `v4l2slh264dec` in that path. Inside the play window
+(`VideoPlayer::OpenFile` 02:13:44.199 to `Marking video item` 02:14:35.981,
+51.78 s of wall), read out of the same log:
+
+    frameduration   16666.666667 us, the only value logged  -> the film is 60 fps
+    presents        1249 over 51.78 s                        -> 24.1 frames/s, 40% of a 60 fps film
+    drawing hint    1247 of the 1249 took it, 0 waited out the 50 ms
+    sound           51.315 s of film handed over in 51.333 s of wall -> audio keeps 1:1
+
+So the picture runs at 24/s while the sound stays exactly in time: choppy, not
+out of step. That is the old fear about Kodi's internal player, now measured -
+it cannot hold 1080p60 on this board, and `kodi-gst-player` remains the only
+route that measured 57-60 fps, on `v4l2slh264dec`.
+
+## The YouTube plugin, played through the same player
+
+With the network back, the plugin's own play path was followed end to end, and it
+is the external-player rule that carries it. Asked to play
+`plugin://plugin.video.youtube/play/?video_id=aqz-KE-bpKQ`, Kodi resolved the
+item itself and exec'd the panel app with what the plugin returned:
+
+    OpenFile: https://manifest.googlevideo.com/api/manifest/hls_variant/expire/1796585863/...
+    Process: File   : https://manifest.googlevideo.com/api/manifest/hls_variant/...
+    ExecuteAppLinux: "/usr/bin/kodi-gst-player" "https://manifest.googlevideo.com/api/manifest/hls_variant/..."
+
+so the hand-off is real, and the film does leave Kodi for the panel app.
+
+**That address is not a plain HTTP source.** It is signed for
+`inputstream.adaptive`'s iOS reader, and the headers that signature expects are
+written into the address itself: `/User-Agent/com.google.ios.youtube%2F20.20.7+(iPhone16,2%3B+U%3B+CPU+iOS+18_5_0+like+Mac+OS+X)/X-YouTube-Client-Version/20.20.7/X-YouTube-Client-Name/5/Origin/https:%2F%2Fm.youtube.com/.../Referer/https:%2F%2Fwww.youtube.com%2Fwatch%3Fv%3Daqz-KE-bpKQ/...`.
+Measured on the seat: the master playlist answers **200** (35 882 bytes, 17
+variants), every variant answers **400 Bad Request** - including to a request
+that replays the full list read out of the address, `Accept`,
+`Accept-Language`, `Accept-Charset`, `Accept-Encoding`, `User-Agent`,
+`X-YouTube-Client-Version`, `X-YouTube-Client-Name`, `Origin`,
+`X-Goog-Visitor-Id`, `Referer` and `Range: bytes=0-`. So a plain `souphttpsrc`
+cannot fetch it, which is what `GStreamer error: Could not fetch media
+playlist: Bad Request` said.
+
+**The address still names its film, and that is enough.** Its `/Referer/` part
+carries the watch page the manifest was minted for. `kodi-gst-player` now reads
+that id (only when the address carries one; a plain stream address still goes
+straight to `souphttpsrc`, see `playFile()` in its `player.cpp`), and resolves
+the film the way the panel always has - with yt-dlp - so the picture comes back
+through the measured VPU pipeline. On the seat:
+
+    kodi-gst-player: the address names youtube film aqz-KE-bpKQ, resolving it   (14:07:06)
+    kodi-gst-player: video sink: 59 frames in 2.0 s = 29.5 fps                  (14:07:34)
+
+26 s from hand-off to the first frames - 14:07:06, the fork's own line, to
+14:07:32, where the 2 s window that ends at 14:07:34 begins - and a warm
+`yt-dlp -j` for the HLS pair alone measured 24 s on its own. yt-dlp's own answer for that selector is
+`312+234 m3u8_native+m3u8_native 1080 60.0`, so the film offers 1080p60.
+
+**What the panel did with it - the first run.** While that play ran, the player's `/proc/<pid>/fd`
+held `/dev/video5` (one descriptor) and its parent was `kodi.bin`, so the whole film did leave Kodi,
+hardware decode included. Its own log said
+
+    resolved 231 m3u8_native 480p 30 fps
+
+i.e. the film played at the panel's default rung: `m_requestedHeight = 480` in `player.h`, the height
+a resolution menu would have changed and that no menu can be clicked in a Kodi hand-off. The sink held
+**30.0 fps** (12 consecutive readings: 59-68 frames per 2.0-2.2 s) and the compositor's screenshot came out
+1920x1080, 1 744 047 B, mean RGB [177.7, 178.5, 128.5], 0.0% near-black, 31.4% near-white and 10 631
+distinct colours in a 160x90 sample: a real picture, at the wrong rung. From the sofa that is exactly
+"it runs smooth, but the resolution is low".
+
+**The two changes, then the same film at the seat's own rung.** `formatForHeight()` now asks for a variant
+at 50 fps or more before the plain HLS/DASH alternatives, and `playFile()` - the entry Kodi uses - raises the
+request to the panel's own height, 1080p60, unless `YTGST_HEIGHT` says otherwise. The rebuilt player, installed
+over the running one and used by the next play, logged
+
+    the address names youtube film aqz-KE-bpKQ, resolving it   (15:38:49)
+    resolved 312 m3u8_native 1080p 60 fps
+
+and held **52.0-60.0 fps** after that: six consecutive 2 s windows of 116, 124, 134, 131, 135 and 114 frames,
+58.0, 55.1, 59.6, 58.2, 60.0 and 57.0 fps. Still one `/dev/video5` descriptor, still `ppid=kodi.bin` (151645),
+and fd 61 pointing at `/memfd:pulseaudio` - the sound server client that the audio pad writes into. The
+compositor's screenshot over this run was 1920x1080, 2 622 784 B, mean RGB [137.9, 146.3, 111.1], 0.0% near-black,
+12.9% near-white, 12 230 distinct colours in a 160x90 sample and 35 175 strong horizontal edges across a
+1320x600 crop: full size, detailed, and the rate the panel is built for. The play ended at 5:51 of the film
+with `kodi-gst-player: closing the player` - the Kodi hand-back, since a Kodi session has no next segment.
+
+The 480p run is kept above because it is the measured cause of the low resolution, not an assumption: the film
+offers 1080p60 (`312`), and the player had been asked for 480.
+
+The two addon switches that make it hand this address are
+`kodion.mpd.videos=false` and `kodion.video.quality.isa=false` - with ISA on,
+Kodi's own player would take the film instead, measured above at 24.1 fps.
+
+## IPTV: SVT 1, 1080p50 CMAF through the panel app
+
+The seat's Swedish list is `/gamedata/iptv/sweden-playable.m3u8`, and it stays
+there: the Free-TV/IPTV list it was filtered from carries no LICENSE file, so
+neither the list nor its addresses belong in this repository. Its first entry
+is SVT 1's own HLS master. The master's video rung is
+`cmaf-video-avc-1920x1080p50-6000` - 1920x1080, 50 fps, H.264, packaged as
+CMAF: an `#EXT-X-MAP` init segment followed by `.mp4` fragments. The sound is
+a separate AAC rendition, `cmaf-audio-aac-sv-2ch-130`; both playlists carry the
+same media sequence, program date-time and 3.2 s `#EXTINF`, so the two
+renditions begin on the same media time.
+
+This GStreamer 1.22.12 has no fMP4 demuxer, measured on the seat:
+
+- `fmp4demux` and `mp4demux` are not in the release's `isomp4` module at all;
+- `hlsdemux2` and `dashdemux2` refuse a plain pipeline with
+  `Element requires a streams-aware context`;
+- the classic `dashdemux` hands the fragments on as `video/quicktime`, which
+  `h264parse` refuses - `caps: video/quicktime ... were not compatible with:
+  video/x-h264`, then `streaming stopped, reason not-negotiated (-4)`;
+- `qtdemux` does read them: a glued init + 3 segments was 480 frames over
+  9.6 s in ffprobe, 50 fps.
+
+The fork therefore reads the media playlist itself. A `CmafFeeder` fetches the
+playlist, the `#EXT-X-MAP` init once and then the fragments in playlist order,
+and pushes them into an `appsrc` in TIME format. In time format qtdemux ignores
+a fragment's tfdt - SVT 1's is the live stream's absolute media time, about 54
+days - and stamps the samples with the running time pushed from `#EXTINF`. The
+fragment's own tfdt is rebased to the first fragment before it is pushed;
+without that the pipeline reported `length of the film: 4684992000 ms` and the
+sink got no frame (0.0 fps, measured). The two chains:
+
+    video: appsrc ! qtdemux ! queue ! h264parse ! v4l2slh264dec ! waylandsink
+    sound: appsrc ! qtdemux ! decodebin ! audioconvert ! audioresample
+           ! capsfilter 48k/S16LE/2ch ! volume ! pulsesink
+
+The first media segment of each rendition is held until both are ready
+(`CmafStartGate`): the audio segments are much smaller, and before the gate the
+sound timeline sat 211 ms ahead of the picture's at the sink probes. With the
+gate the two first segments are pushed 5 ms apart (sound 1796589781641 ms,
+picture ...646 ms). The sound branch's own latency still puts its first decoded
+buffer at the probe 582 ms after the push, against the video's 56 ms; both
+sinks sit in one pipeline and share its base time, and the two media clocks
+below are the same.
+
+Measured on 2026-12-06, player pid 185401, over 9.5 min:
+
+- `playlist cmaf-video-avc-1920x1080p50-6000.m3u8 is CMAF, 1080p chosen, fed
+  to qtdemux`; `sound rendition cmaf-audio-aac-sv-2ch-130.m3u8 is fed the same
+  way`.
+- video timeline slope 1.000004 (100.000 %), sound 0.999998 (100.000 %),
+  residual sd 10.6 ms and 2.4 ms: no drift between the two clocks and the wall
+  clock.
+- the video sink received 43.10 buffers/s over the run (2 s windows at
+  41-50 fps) against the stream's 50 fps timeline; the sound delivered 46.87
+  buffers/s, exactly the AAC frame rate (48 kHz / 1024). The two clocks still
+  ran at 100.000 %, and the same panel app held 55-60 fps on the 1080p60
+  YouTube rung above, so this is not the VPU's ceiling; it is the rate this run
+  delivered to the sink, kept here as measured.
+- no `giving up`, `refused` or `not-negotiated` line; `/dev/video5` held,
+  `ppid=kodi.bin`, `/memfd:pulseaudio` held.
+- the compositor's screenshot was 1920x1080, 1 244 450 B, mean RGB
+  [69.7, 81.5, 68.0], 0.6% near-black, 0.0% near-white, 9 583 colours in a
+  160x90 sample, with the SVT 1 logo in the corner: a real picture.
+
+SVT 2, SVT 24 and Kunskapskanalen answered on the same host at 1280x720 50 fps
+MPEG-TS and take the ordinary `hlsdemux`/`tsdemux` path; the list's remaining
+five entries run from 1080p30 down to 216p50. The list stays on the seat: the
+repository carries the mechanism, not the addresses.
 
 ## How to run it on the seat
 
