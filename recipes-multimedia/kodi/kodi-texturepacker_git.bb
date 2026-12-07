@@ -30,7 +30,7 @@ SRC_URI = "git://github.com/xbmc/xbmc.git;protocol=https;branch=Omega"
 SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 
 PV = "21.3+git${SRCPV}"
-S = "${WORKDIR}/git/tools/depends/native/TexturePacker/src"
+S = "${UNPACKDIR}/git/tools/depends/native/TexturePacker/src"
 
 inherit cmake
 
@@ -49,7 +49,7 @@ DEPENDS = "giflib libjpeg-turbo libpng lzo zlib"
 # (Makefile.am: AM_CFLAGS = -DTARGET_POSIX) is exactly what upstream passes on
 # posix - Kodi's own cmake feeds the same define to native tools through the
 # ARCH_DEFINES its ArchSetup sets, which a standalone tool build never runs
-EXTRA_OECMAKE = " -DKODI_SOURCE_DIR=${WORKDIR}/git -DARCH_DEFINES=-DTARGET_POSIX"
+EXTRA_OECMAKE = " -DKODI_SOURCE_DIR=${UNPACKDIR}/git -DARCH_DEFINES=-DTARGET_POSIX"
 
 # what this package owns: the packer itself, under the tool's own cmake install
 # rule (RUNTIME DESTINATION bin)

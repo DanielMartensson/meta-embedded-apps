@@ -32,7 +32,7 @@ SRC_URI = "git://github.com/xbmc/xbmc.git;protocol=https;branch=Omega"
 SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 
 PV = "21.3+git${SRCPV}"
-S = "${WORKDIR}/git/tools/depends/native/JsonSchemaBuilder/src"
+S = "${UNPACKDIR}/git/tools/depends/native/JsonSchemaBuilder/src"
 
 inherit autotools
 

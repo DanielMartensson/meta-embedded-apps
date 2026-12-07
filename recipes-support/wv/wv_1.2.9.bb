@@ -11,7 +11,7 @@ PV = "1.2.9"
 SRC_URI = "http://snapshot.debian.org/archive/debian/20120125T034502Z/pool/main/w/wv/wv_${PV}.orig.tar.gz"
 SRC_URI[sha256sum] = "4c730d3b325c0785450dd3a043eeb53e1518598c4f41f155558385dd2635c19d"
 
-S = "${WORKDIR}/wv-${PV}"
+S = "${UNPACKDIR}/wv-${PV}"
 
 inherit autotools
 

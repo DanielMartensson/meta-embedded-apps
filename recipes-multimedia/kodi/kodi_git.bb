@@ -195,7 +195,7 @@ SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 INSANE_SKIP:${PN} = "src-uri-bad"
 
 PV = "21.3+git${SRCPV}"
-S = "${WORKDIR}/git"
+S = "${UNPACKDIR}/git"
 
 inherit cmake
 
@@ -672,9 +672,9 @@ EXTRA_OECMAKE = " \
 do_configure:prepend() {
     install -d ${WORKDIR}/kodi-codegen-deps
     python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" \
-        "${WORKDIR}/apache-groovy-binary-4.0.26.zip" "${WORKDIR}/kodi-codegen-deps"
-    tar -xzf "${WORKDIR}/commons-lang3-3.17.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
-    tar -xzf "${WORKDIR}/commons-text-1.13.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
+        "${UNPACKDIR}/apache-groovy-binary-4.0.26.zip" "${WORKDIR}/kodi-codegen-deps"
+    tar -xzf "${UNPACKDIR}/commons-lang3-3.17.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
+    tar -xzf "${UNPACKDIR}/commons-text-1.13.0-bin.tar.gz" -C "${WORKDIR}/kodi-codegen-deps"
 }
 
 do_configure:append() {
@@ -685,7 +685,7 @@ do_configure:append() {
         libudfread-1.1.2.tar.gz \
         libdvdread-6.1.3-Next-Nexus-Alpha2-2.tar.gz \
         libdvdnav-6.1.1-Next-Nexus-Alpha2-2.tar.gz ; do
-        install -m 0644 "${WORKDIR}/${tarball}" "${B}/build/download/${tarball}"
+        install -m 0644 "${UNPACKDIR}/${tarball}" "${B}/build/download/${tarball}"
     done
 }
 

@@ -52,7 +52,7 @@ SRC_URI[urllib3.sha256sum] = "740b2d63bb50eee9fb35f01c567ec8d3588c5bbd548e2b8d28
 # instead of the build host's own uid.
 PKGR = "r0.1"
 
-S = "${WORKDIR}"
+S = "${UNPACKDIR}"
 
 inherit allarch
 
@@ -65,7 +65,7 @@ do_install() {
     for addon in plugin.video.youtube \
                  script.module.requests script.module.certifi script.module.chardet \
                  script.module.idna script.module.urllib3; do
-        cp -a ${WORKDIR}/${addon} ${D}${nonarch_libdir}/kodi/addons/
+        cp -a ${UNPACKDIR}/${addon} ${D}${nonarch_libdir}/kodi/addons/
     done
     # cp -a keeps the build host's own uid on every copied file, and nothing here
     # is compiled, so the whole tree would otherwise ship owned by the uid the
