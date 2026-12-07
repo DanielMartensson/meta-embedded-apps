@@ -15,7 +15,7 @@ SRC_URI = "https://gitlab.gnome.org/World/AbiWord/-/archive/release-${PV}/AbiWor
            file://inline-plugin-lists.py"
 SRC_URI[sha256sum] = "7c490e46f0a6143f84d5c7e3fed246f34486ad70cd55f162c792827607cd7e9a"
 
-S = "${WORKDIR}/AbiWord-release-${PV}"
+S = "${UNPACKDIR}/AbiWord-release-${PV}"
 
 inherit autotools pkgconfig mime-xdg
 
@@ -72,7 +72,7 @@ do_configure:prepend() {
     sed -i -e 's|AC_MSG_ERROR(\([A-Za-z$][^)]*\))|AC_MSG_ERROR([\1])|g' \
            -e 's|AC_MSG_WARN(\([A-Za-z$][^)]*\))|AC_MSG_WARN([\1])|g' configure.ac
     sh autogen-common.sh
-    python3 ${WORKDIR}/inline-plugin-lists.py
+    python3 ${UNPACKDIR}/inline-plugin-lists.py
     # The seat is a Wayland-only image: x11 is not in DISTRO_FEATURES and there
     # is no x11.pc.  AbiWord only includes X11/Xlib.h under DUMP_CLIPBOARD_PASTE
     # and otherwise keeps X11 keysym numbers as constants, so drop the

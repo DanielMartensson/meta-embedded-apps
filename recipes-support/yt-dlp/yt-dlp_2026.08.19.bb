@@ -17,11 +17,11 @@ SRC_URI = " \
 SRC_URI[bin.sha256sum] = "1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6"
 SRC_URI[license.sha256sum] = "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
 
-S = "${WORKDIR}"
+S = "${UNPACKDIR}"
 
 do_install() {
     install -d ${D}${bindir}
-    install -m 0755 ${WORKDIR}/yt-dlp ${D}${bindir}/yt-dlp
+    install -m 0755 ${UNPACKDIR}/yt-dlp ${D}${bindir}/yt-dlp
 }
 
 RDEPENDS:${PN} = " \

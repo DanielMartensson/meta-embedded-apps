@@ -12,7 +12,7 @@ SRC_URI = "git://github.com/DanielMartensson/NanoBrowser.git;protocol=https;bran
 SRCREV = "b5e01869c10140799085a20d2c18cadb37c3f977"
 
 PV = "0.1+git${SRCPV}"
-S = "${WORKDIR}/git"
+S = "${UNPACKDIR}/git"
 
 # PKGR: the PR server counter (PRAUTO) resets whenever the recipe changes; pin it
 # so the deb stays >= the version installed on the board.

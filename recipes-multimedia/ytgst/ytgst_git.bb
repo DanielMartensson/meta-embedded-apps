@@ -12,7 +12,7 @@ SRC_URI = "git://github.com/DanielMartensson/YtGst.git;protocol=https;branch=mai
 SRCREV = "9cb2a60806907c6ac91fa3924ea17f910f2172af"
 
 PV = "0.1+git${SRCPV}"
-S = "${WORKDIR}/git"
+S = "${UNPACKDIR}/git"
 # PKGR: the PR-server counter (PRAUTO) resets to r0.0 whenever the recipe
 # changes; pin it so the deb stays >= the version already installed on the
 # boards. r0.48 adds a build-time renderer choice (YTGST_DEFAULT_RENDERER) and

@@ -14,7 +14,7 @@ PV = "1.14.53"
 SRC_URI = "http://snapshot.debian.org/archive/debian/20250129T084328Z/pool/main/libg/libgsf/libgsf_${PV}.orig.tar.xz"
 SRC_URI[sha256sum] = "0eb59a86e0c50f97ac9cfe4d8cc1969f623f2ae8c5296f2414571ff0a9e8bcba"
 
-S = "${WORKDIR}/libgsf-${PV}"
+S = "${UNPACKDIR}/libgsf-${PV}"
 
 inherit autotools pkgconfig
 
