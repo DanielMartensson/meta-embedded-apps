@@ -122,9 +122,12 @@ EXTRA_OECMAKE:append = " -DYTGST_VIDEO_DECODER=${YTGST_VIDEO_DECODER}"
 EXTRA_OECMAKE:append = " -DYTGST_DEFAULT_RENDERER=opengl"
 
 inherit qt6-cmake pkgconfig
-# qtwayland-native: Qt6WaylandScannerTools, which the Qt6WaylandCompositor
-# config file requires at configure time.
-DEPENDS:append = " qtdeclarative-native qtwayland-native"
+# qtdeclarative-native is what qt_add_qml_module needs at configure time.
+# qtwayland-native sat here under scarthgap, where meta-qt6's 6.8 branch gave
+# qtwayland a native variant for Qt6WaylandScannerTools. The 6.11 branch this
+# branch takes has no native qtwayland at all: its DEPENDS no longer names
+# qtwayland-native and its BBCLASSEXTEND line is gone, so Nothing PROVIDES it.
+DEPENDS:append = " qtdeclarative-native"
 
 # Upstream install(TARGETS ytgst BUNDLE DESTINATION .) would put the binary at
 # the install prefix root. Install it cleanly into ${bindir}.
