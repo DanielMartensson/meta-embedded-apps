@@ -77,9 +77,12 @@ EXTRA_OECMAKE:append = " -DYTGST_DEFAULT_RENDERER=opengl"
 EXTRA_OECMAKE:append = " -DYTGST_AUDIO_SINK=pulsesink"
 
 inherit qt6-cmake pkgconfig
-# qtwayland-native: Qt6WaylandScannerTools, which the Qt6WaylandCompositor
-# config file requires at configure time; qtdeclarative-native for qmltools.
-DEPENDS:append = " qtdeclarative-native qtwayland-native"
+# qtdeclarative-native is what qt_add_qml_module needs at configure time.
+# qtwayland-native sat here under scarthgap, where meta-qt6's 6.8 branch gave
+# qtwayland a native variant for Qt6WaylandScannerTools. The 6.11 branch has no
+# native qtwayland at all, and ytgst - which builds the same Qt6WaylandCompositor
+# client - configures and links without it.
+DEPENDS:append = " qtdeclarative-native"
 
 # The binary and the QML module only: cmake's own install() puts the binary in
 # ${bindir}, and the module under ${B}/KodiGstPlayer (qmldir, *.qmltypes, qml/*.qml)
