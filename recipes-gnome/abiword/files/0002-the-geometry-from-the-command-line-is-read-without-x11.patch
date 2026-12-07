@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 --- a/src/wp/ap/gtk/ap_UnixApp.cpp
 +++ b/src/wp/ap/gtk/ap_UnixApp.cpp
 @@ -1427,6 +1427,61 @@
