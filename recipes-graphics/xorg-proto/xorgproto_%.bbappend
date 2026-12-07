@@ -11,9 +11,8 @@
 # is gone for a different reason: it belongs to the system-tray icon (tray-icon
 # -> muda -> libxdo -> x11) and patch 0002 removes that.
 #
-# The gate is opened for this recipe and nothing else: x11 stays out of
-# DISTRO_FEATURES itself, and no X server or X11 window manager enters the
-# image. It has to sit in a .bbappend - a :pn- override in another recipe's
-# file, or in this layer's conf, was tried and did not move the gate, which
-# `bitbake -e xorgproto` confirmed while it still answered "skipped".
-REQUIRED_DISTRO_FEATURES = ""
+# On scarthgap the gate was opened here with REQUIRED_DISTRO_FEATURES = "".
+# Wrynose's xorgproto recipe no longer carries the x11 gate at all, so that
+# assignment is gone: leaving it would trip the unhandled-features-check QA.
+# x11 still stays out of DISTRO_FEATURES, and no X server or X11 window
+# manager enters the image.
