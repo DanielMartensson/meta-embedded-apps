@@ -1,9 +1,11 @@
 From: Watermelon-Wine <watermelon-wine@localhost>
-Date: Mon, 07 Dec 2026 00:00:00 +0000
+Date: Tue, 8 Dec 2026 00:00:00 +0000
 Subject: [PATCH] ext/qt6: take the private Qt headers from the sysroot
 
 The qml6 plugin includes QtGui/private/qrhi_p.h. Qt installs the module
-private headers as <includedir>/Qt<Module>/<version>/Qt<Module>/..., and
+private headers as <includedir>/Qt<Module>/<version>/Qt<Module>/..., so that
+header needs the module-version directory on the include path, and the
+headers it includes as <rhi/qrhi.h> need the Qt<Module> directory below it.
 meson's qt6 dependency composes the private include directories from the
 pkg-config includedir of the build host: with private_headers it asks for
 <includedir>/<version>, which is an absolute host-looking path the compiler
@@ -11,9 +13,9 @@ rejects (-Werror=poison-system-directories is in its specs and is applied
 after anything the command line can say), plus <includedir>/<version>/Qt
 <Module>, which does not match the installed module-version layout.
 
-Ask the cross file for its sys_root and add the module-version directories
-from there to the plugin's C++ compile line. Builds without a sys_root
-property simply do not get the extra private include directories.
+Ask the cross file for its sys_root and add both levels of the module-version
+directories from there to the plugin's C++ compile line. Builds without a
+sys_root property simply do not get the extra private include directories.
 
 Upstream-Status: Pending
 Signed-off-by: Watermelon-Wine <watermelon-wine@localhost>
@@ -29,19 +31,21 @@ Signed-off-by: Watermelon-Wine <watermelon-wine@localhost>
                          method: qt6_method, required: qt6_option, static: subsystem.startswith('ios'))
  if not qt6qml_dep.found()
    subdir_done()
-@@ -194,6 +194,28 @@
+@@ -194,6 +194,34 @@
    endif
  endif
  
 +# The plugin includes QtGui/private/qrhi_p.h, and Qt installs the module private
-+# headers as <includedir>/Qt<Module>/<version>/Qt<Module>/... . meson's qt6
-+# dependency derives the private include directories from the pkg-config
-+# includedir against the build host, so on a sysrooted cross build it asks for
-+# <includedir>/<version> - an absolute host-looking path that the compiler
-+# rejects, since -Werror=poison-system-directories comes from its specs and
-+# cannot be overridden from the command line - and for
-+# <includedir>/<version>/Qt<Module>, which is not the installed layout either.
-+# Take the module-version directories from the cross file's sys_root instead.
++# headers as <includedir>/Qt<Module>/<version>/Qt<Module>/... : the outer
++# module-version directory serves QtGui/private/qrhi_p.h, and the inner one
++# serves what that header includes as <rhi/qrhi.h>. meson's qt6 dependency
++# derives such directories from the pkg-config includedir against the build
++# host, so on a sysrooted cross build it asks for <includedir>/<version> - an
++# absolute host-looking path that the compiler rejects, since
++# -Werror=poison-system-directories comes from its specs and is applied after
++# anything the command line can say - and for <includedir>/<version>/Qt<Module>,
++# which is not the installed layout either. Take both levels from the cross
++# file's sys_root instead.
 +fs = import('fs')
 +qt6_private_args = []
 +qt6_sysroot = meson.get_external_property('sys_root', '')
@@ -51,6 +55,10 @@ Signed-off-by: Watermelon-Wine <watermelon-wine@localhost>
 +                                 qt6qml_dep.version())
 +    if fs.exists(qt6_private_dir)
 +      qt6_private_args += ['-I' + qt6_private_dir]
++      qt6_private_inner = join_paths(qt6_private_dir, 'Qt' + qt6_module)
++      if fs.exists(qt6_private_inner)
++        qt6_private_args += ['-I' + qt6_private_inner]
++      endif
 +    endif
 +  endforeach
 +endif
@@ -58,7 +66,7 @@ Signed-off-by: Watermelon-Wine <watermelon-wine@localhost>
  if qt6_option.require(have_qt_windowing, error_message: 'No windowing, enable one of the qt-* windowing options').allowed()
    # Build it!
    moc_files = qt6_mod.preprocess(moc_headers : moc_headers, method: qt6_method)
-@@ -235,7 +257,7 @@
+@@ -235,7 +263,7 @@
    endif
  
    gstqml6gl = library('gstqml6', qt6_sources, moc_files, qresources,
