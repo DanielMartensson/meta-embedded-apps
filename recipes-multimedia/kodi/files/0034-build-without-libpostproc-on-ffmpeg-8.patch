@@ -1,0 +1,190 @@
+From: OpenCode <opencode@localhost>
+Subject: [PATCH] Build without libpostproc when FFmpeg has removed it
+
+FFmpeg 8 removed libpostproc. Kodi 21.3's cmake requires it, and its player
+uses it only for the optional video post-processing setting. Make the half
+optional so the external FFmpeg 8 build configures and links.
+
+Upstream-Status: Inappropriate [FFmpeg 8 removed the library]
+---
+diff --git a/cmake/modules/FindFFMPEG.cmake b/cmake/modules/FindFFMPEG.cmake
+index 6c6bf97..07cd8b4 100644
+--- a/cmake/modules/FindFFMPEG.cmake
++++ b/cmake/modules/FindFFMPEG.cmake
+@@ -192,12 +192,19 @@ else()
+                   libavformat${_avformat_ver}
+                   libavutil${_avutil_ver}
+                   libswscale${_swscale_ver}
+-                  libswresample${_swresample_ver}
+-                  libpostproc${_postproc_ver})
++                  libswresample${_swresample_ver})
+ 
+   if(NOT WIN32)
+     find_package(PkgConfig REQUIRED)
+ 
++    # FFmpeg 8 removed libpostproc. Keep Kodi's postprocessing path when an
++    # older FFmpeg still provides it, but do not make the rest of FFmpeg
++    # depend on the library: a build without it must still configure.
++    pkg_check_modules(PC_FFMPEG_LIBPOSTPROC QUIET libpostproc${_postproc_ver})
++    if(PC_FFMPEG_LIBPOSTPROC_FOUND)
++      list(APPEND FFMPEG_PKGS libpostproc${_postproc_ver})
++    endif()
++
+     pkg_check_modules(PC_FFMPEG ${FFMPEG_PKGS})
+   endif()
+ 
+@@ -207,8 +214,7 @@ else()
+       AND PC_FFMPEG_libavformat_VERSION
+       AND PC_FFMPEG_libavutil_VERSION
+       AND PC_FFMPEG_libswscale_VERSION
+-      AND PC_FFMPEG_libswresample_VERSION
+-      AND PC_FFMPEG_libpostproc_VERSION)
++      AND PC_FFMPEG_libswresample_VERSION)
+      OR WIN32)
+     set(FFMPEG_VERSION ${REQUIRED_FFMPEG_VERSION})
+ 
+@@ -226,7 +232,7 @@ else()
+     endmacro()
+ 
+     find_path(FFMPEG_INCLUDE_DIRS libavcodec/avcodec.h libavfilter/avfilter.h libavformat/avformat.h
+-                                  libavutil/avutil.h libswscale/swscale.h libpostproc/postprocess.h
++                                  libavutil/avutil.h libswscale/swscale.h
+               PATH_SUFFIXES ffmpeg
+               HINTS ${DEPENDS_PATH}/include
+               ${${CORE_PLATFORM_LC}_SEARCH_CONFIG})
+@@ -246,7 +252,6 @@ else()
+                                                     FFMPEG_LIBAVUTIL
+                                                     FFMPEG_LIBSWSCALE
+                                                     FFMPEG_LIBSWRESAMPLE
+-                                                    FFMPEG_LIBPOSTPROC
+                                                     FFMPEG_VERSION
+                                       FAIL_MESSAGE "FFmpeg ${REQUIRED_FFMPEG_VERSION} not found, please consider using -DENABLE_INTERNAL_FFMPEG=ON")
+ 
+@@ -300,6 +305,9 @@ endif()
+ 
+ if(FFMPEG_FOUND)
+   set(_ffmpeg_definitions FFMPEG_VER_SHA=${FFMPEG_VERSION})
++  if(TARGET ffmpeg::libpostproc)
++    list(APPEND _ffmpeg_definitions HAVE_LIBPOSTPROC)
++  endif()
+ 
+   if(NOT TARGET ffmpeg::ffmpeg)
+     add_library(ffmpeg::ffmpeg INTERFACE IMPORTED)
+@@ -314,7 +322,9 @@ if(FFMPEG_FOUND)
+   target_link_libraries(ffmpeg::ffmpeg INTERFACE ffmpeg::libavutil)
+   target_link_libraries(ffmpeg::ffmpeg INTERFACE ffmpeg::libswscale)
+   target_link_libraries(ffmpeg::ffmpeg INTERFACE ffmpeg::libswresample)
+-  target_link_libraries(ffmpeg::ffmpeg INTERFACE ffmpeg::libpostproc)
++  if(TARGET ffmpeg::libpostproc)
++    target_link_libraries(ffmpeg::ffmpeg INTERFACE ffmpeg::libpostproc)
++  endif()
+ 
+   if(TARGET ffmpeg)
+     add_dependencies(ffmpeg::ffmpeg ffmpeg)
+diff --git a/xbmc/cores/FFmpeg.h b/xbmc/cores/FFmpeg.h
+index 39466b9..4efcf14 100644
+--- a/xbmc/cores/FFmpeg.h
++++ b/xbmc/cores/FFmpeg.h
+@@ -19,7 +19,9 @@ extern "C" {
+ #include <libavutil/log.h>
+ #include <libavutil/ffversion.h>
+ #include <libavfilter/avfilter.h>
++#ifdef HAVE_LIBPOSTPROC
+ #include <libpostproc/postprocess.h>
++#endif
+ }
+ 
+ #include <tuple>
+@@ -42,6 +44,7 @@ std::string FFMpegErrorToString(int err);
+ 
+ } // namespace FFMPEG_HELP_TOOLS
+ 
++#ifdef HAVE_LIBPOSTPROC
+ inline int PPCPUFlags()
+ {
+   unsigned int cpuFeatures = CServiceBroker::GetCPUInfo()->GetCPUFeatures();
+@@ -58,6 +61,7 @@ inline int PPCPUFlags()
+ 
+   return flags;
+ }
++#endif
+ 
+ // callback used for logging
+ void ff_avutil_log(void* ptr, int level, const char* format, va_list va);
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Video/CMakeLists.txt b/xbmc/cores/VideoPlayer/DVDCodecs/Video/CMakeLists.txt
+index 452ed87..6471c91 100644
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/CMakeLists.txt
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/CMakeLists.txt
+@@ -6,7 +6,7 @@ set(HEADERS AddonVideoCodec.h
+             DVDVideoCodec.h
+             DVDVideoCodecFFmpeg.h)
+ 
+-if(NOT ENABLE_EXTERNAL_LIBAV)
++if(TARGET ffmpeg::libpostproc)
+   list(APPEND SOURCES DVDVideoPPFFmpeg.cpp)
+   list(APPEND HEADERS DVDVideoPPFFmpeg.h)
+ endif()
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
+@@ -308,8 +308,10 @@
+ 
+ CDVDVideoCodecFFmpeg::CDVDVideoCodecFFmpeg(CProcessInfo& processInfo)
+   : CDVDVideoCodec(processInfo),
+-    m_videoBufferPool(std::make_shared<CVideoBufferPoolFFmpeg>()),
+-    m_postProc(processInfo)
++    m_videoBufferPool(std::make_shared<CVideoBufferPoolFFmpeg>())
++#ifdef HAVE_LIBPOSTPROC
++    , m_postProc(processInfo)
++#endif
+ {
+   m_decoderState = STATE_NONE;
+ }
+@@ -975,11 +977,13 @@
+     }
+   }
+ 
++#ifdef HAVE_LIBPOSTPROC
+   if (m_processInfo.GetVideoSettings().m_PostProcess)
+   {
+     m_postProc.SetType(CServiceBroker::GetSettingsComponent()->GetAdvancedSettings()->m_videoPPFFmpegPostProc, false);
+     m_postProc.Process(pVideoPicture);
+   }
++#endif
+ 
+   return true;
+ }
+diff --git a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h
+index 86c83cd..c67ff25 100644
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.h
+@@ -11,7 +11,9 @@
+ #include "cores/VideoPlayer/DVDCodecs/DVDCodecs.h"
+ #include "cores/VideoPlayer/DVDStreamInfo.h"
+ #include "DVDVideoCodec.h"
++#ifdef HAVE_LIBPOSTPROC
+ #include "DVDVideoPPFFmpeg.h"
++#endif
+ #include <string>
+ #include <vector>
+ 
+@@ -21,7 +23,9 @@ extern "C" {
+ #include <libavformat/avformat.h>
+ #include <libavutil/avutil.h>
+ #include <libswscale/swscale.h>
++#ifdef HAVE_LIBPOSTPROC
+ #include <libpostproc/postprocess.h>
++#endif
+ }
+ 
+ class CVideoBufferPoolFFmpeg;
+@@ -73,7 +77,9 @@ protected:
+   bool m_filterEof = false;
+   bool m_eof = false;
+ 
++#ifdef HAVE_LIBPOSTPROC
+   CDVDVideoPPFFmpeg m_postProc;
++#endif
+ 
+   int m_iPictureWidth = 0;
+   int m_iPictureHeight = 0;

@@ -44,14 +44,14 @@
 # whose floor the seat already satisfies. The floors themselves are numbers and
 # live in PROOF.md beside this file.
 #
-# The eighth ffmpeg half Kodi's cmake asks for - libpostproc - is not in the
-# seat's package set: this collection configures its ffmpeg with the GPL codecs
-# off, and ffmpeg's own configure keeps the postprocessing library behind that
-# switch. The half is supplied where it belongs, in the OS layer (see the ffmpeg
-# bbappend there), so that Kodi links the seat's ffmpeg and nothing of its own:
-# letting Kodi build its internal ffmpeg would install a second set of decoder
-# libraries onto a seat whose root filesystem has about a fifth of its space
-# free.
+# The eighth ffmpeg half Kodi's cmake asks for - libpostproc - no longer exists:
+# FFmpeg 8 removed the library, and wrynose's ffmpeg recipe is 8.0.3. Kodi 21.3's
+# cmake treated it as required, and its player used it only for the optional
+# "video post-processing" setting. The 0034 patch makes the half optional, so the
+# seat links the same external FFmpeg for everything else and simply has no
+# libpostproc path. Letting Kodi build its internal ffmpeg instead would install
+# a second set of decoder libraries onto a seat whose root filesystem has about a
+# fifth of its space free.
 #
 # The port read off this tree's cmake: Kodi's Linux build picks one of the
 # windowing ports with -DCORE_PLATFORM_NAME out of X11, GBM and wayland (the
@@ -175,6 +175,7 @@ SRC_URI = " \
     file://0031-the-film-window-is-held-by-the-ffmpeg-codec.patch \
     file://0032-the-ffmpeg-codec-hands-every-frame-to-the-film-window.patch \
     file://0033-let-a-fullscreen-kodi-have-no-title-bar-and-its-border.patch \
+    file://0034-build-without-libpostproc-on-ffmpeg-8.patch \
     http://mirrors.kodi.tv/build-deps/sources/flatbuffers-23.3.3.tar.gz;unpack=false;sha512sum=4066c94f2473c7ea16917d29a613e16f840a329089c88e0bdbdb999aef3442ba00abfd2aa92266fa9c067e399dc88e6f0ccac40dc151378857e665638e78bbf0 \
     http://mirrors.kodi.tv/build-deps/sources/fstrcmp-0.7.D001.tar.gz;unpack=false;sha512sum=aaeb0227afd5ada5955cbe6a565254ff88d2028d677d199c00e03b7cb5de1f2c69b18e6e8b032e452350a8eda7081807b01765adbeb8476eaf803d9de6e5509c \
     http://mirrors.kodi.tv/build-deps/sources/libudfread-1.1.2.tar.gz;unpack=false;sha512sum=3069feb5db40288beb5b112b285186162a704f0fdd3cf67a17fd4eeea015f2cfcfbb455b7aa7c3d79d00fd095a3fd11cffc7b121dce94d99c3b06a509a8977d2 \
@@ -192,6 +193,9 @@ SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 # prefers a git url for anything under github.com, but a git fetch would hand
 # Kodi a different archive than the one its build hashes, so the archive url
 # stays and the check is skipped here.
+# do_recipe_qa checks INSANE_SKIP before the package-name override is active,
+# so the same skip is also set without the :${PN} suffix.
+INSANE_SKIP += "src-uri-bad"
 INSANE_SKIP:${PN} = "src-uri-bad"
 
 PV = "21.3+git${SRCPV}"
@@ -735,9 +739,10 @@ FILES:${PN} += " \
 # package time, the same mechanism that gave this layer's own players their
 # long Depends lists,
 # and bitbake's resolver does not know those names - an RDEPENDS spelled that way
-# dies with Nothing RPROVIDES. On the bitbake side the eight ffmpeg halves are one
-# recipe, named ffmpeg, which also PROVIDES the postprocessing half under its own
-# name; the rest are spelled as in DEPENDS above. The exact set of halves the
+# dies with Nothing RPROVIDES. On the bitbake side the seven ffmpeg halves are one
+# recipe, named ffmpeg; libpostproc is not among them any more, because FFmpeg 8
+# removed it and the 0034 patch makes Kodi's build accept its absence. The rest
+# are spelled as in DEPENDS above. The exact set of halves the
 # built deb's own dynamic section names lives in the PROOF.md beside this file.
 # The audio halves added below are the ones the rebuilt binary's dynamic section
 # names once the two audio switches above are on, spelled as the collection's
@@ -752,7 +757,6 @@ RDEPENDS:${PN} += " \
     dbus \
     expat \
     ffmpeg \
-    libpostproc \
     fmt \
     fontconfig \
     freetype \
