@@ -1,0 +1,59 @@
+From: OpenCode <opencode@localhost>
+Subject: [PATCH] GifHelper: accept giflib 6
+
+giflib 6 kept the 5.x DGifOpen/DGifCloseFile signatures and dropped
+GifLastError. The version checks in the texture packer only recognized
+GIFLIB_MAJOR == 5, so a giflib 6 build took the 4.x branch and failed to
+compile against the giflib 6 headers wrynose ships.
+
+Upstream-Status: Inappropriate [giflib 6 support]
+---
+--- a/decoder/GifHelper.cpp
++++ b/decoder/GifHelper.cpp
+@@ -52,7 +52,7 @@
+ bool GifHelper::Open(GifFileType*& gif, void *dataPtr, InputFunc readFunc)
+ {
+   int err = 0;
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+   gif = DGifOpen(dataPtr, readFunc, &err);
+ #else
+   gif = DGifOpen(dataPtr, readFunc);
+@@ -73,7 +73,7 @@
+ {
+   int err = 0;
+   int reason = 0;
+-#if GIFLIB_MAJOR == 5 && GIFLIB_MINOR >= 1
++#if GIFLIB_MAJOR >= 5
+   err = DGifCloseFile(gif, &reason);
+ #else
+   err = DGifCloseFile(gif);
+@@ -181,7 +181,7 @@
+   if (DGifSlurp(gif) == GIF_ERROR)
+   {
+     int reason = 0;
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+     reason = gif->Error;
+ #else
+     reason = GifLastError();
+@@ -246,7 +246,7 @@
+ 
+   if (m_gif->ImageCount > 0)
+   {
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+     GraphicsControlBlock gcb;
+     if (DGifSavedExtensionToGCB(m_gif, imgIdx, &gcb))
+     {
+--- a/decoder/GifHelper.h
++++ b/decoder/GifHelper.h
+@@ -128,7 +128,7 @@
+   bool PrepareTemplate(GifFrame &frame);
+   void Release();
+ 
+-#if GIFLIB_MAJOR != 5
++#if GIFLIB_MAJOR < 5
+   /*
+   taken from giflib 5.1.0
+   */
