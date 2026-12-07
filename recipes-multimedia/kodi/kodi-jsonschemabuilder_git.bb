@@ -28,7 +28,11 @@ LICENSE = "GPL-2.0+"
 LIC_FILES_CHKSUM = "file://LICENSE.GPL;md5=a8119afbffe1b8b7cd2e751480b80ad8"
 
 # the same pin as the player's and the packer's: one tree, one commit
-SRC_URI = "git://github.com/xbmc/xbmc.git;protocol=https;branch=Omega"
+# oe-core 6.0 sets BB_GIT_DEFAULT_DESTSUFFIX = "${BP}", so a bare git fetch
+# lands in ${UNPACKDIR}/${BP} and the default S already follows it. These two
+# recipes reach *into* the checkout (tools/depends/native/...), so the fetch
+# keeps an explicit destsuffix to hold the ${UNPACKDIR}/git name they use.
+SRC_URI = "git://github.com/xbmc/xbmc.git;protocol=https;branch=Omega;destsuffix=git"
 SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 
 PV = "21.3+git${SRCPV}"
