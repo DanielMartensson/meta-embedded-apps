@@ -195,7 +195,6 @@ SRCREV = "a3a448d26b8d560a65655dab2cd122994dc4e146"
 INSANE_SKIP:${PN} = "src-uri-bad"
 
 PV = "21.3+git${SRCPV}"
-S = "${UNPACKDIR}/git"
 
 inherit cmake
 

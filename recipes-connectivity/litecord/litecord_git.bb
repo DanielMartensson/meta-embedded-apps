@@ -23,7 +23,6 @@ PV = "1.4.0"
 # while the recipe's source list is not.
 PKGR = "r0.02"
 
-S = "${UNPACKDIR}/git"
 
 # The 952 crates this build's graph reaches are fetched, not carried: bitbake
 # runs do_compile in a sandbox without network, and a cargo build that fetches
