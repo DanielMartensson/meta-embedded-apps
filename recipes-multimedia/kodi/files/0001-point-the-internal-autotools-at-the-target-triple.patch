@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 diff --git a/cmake/modules/FindFstrcmp.cmake b/cmake/modules/FindFstrcmp.cmake
 index fa754c5b8f3..eca05ad8a91 100644
 --- a/cmake/modules/FindFstrcmp.cmake

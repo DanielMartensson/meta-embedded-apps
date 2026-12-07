@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 --- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
 +++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
 @@ -23,6 +23,7 @@

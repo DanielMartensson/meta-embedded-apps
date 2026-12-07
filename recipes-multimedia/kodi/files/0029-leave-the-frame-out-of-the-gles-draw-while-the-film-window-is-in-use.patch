@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 --- a/xbmc/cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.cpp
 +++ b/xbmc/cores/VideoPlayer/VideoRenderers/LinuxRendererGLES.cpp
 @@ -16,6 +16,7 @@

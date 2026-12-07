@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 --- a/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
 +++ b/xbmc/windowing/wayland/WinSystemWaylandEGLContextGLES.cpp
 @@ -107,6 +107,25 @@

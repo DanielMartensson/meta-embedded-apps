@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 --- a/xbmc/windowing/wayland/WinSystemWayland.cpp
 +++ b/xbmc/windowing/wayland/WinSystemWayland.cpp
 @@ -46,10 +46,30 @@

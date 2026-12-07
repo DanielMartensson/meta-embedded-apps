@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 The seat is a Wayland-only image: x11 is not in DISTRO_FEATURES, so the sysroot
 has no X11 headers and pkg-config has no x11.pc.  AbiWord includes X11/Xlib.h
 in one file and uses nothing from it - what is left of X11 in that file are

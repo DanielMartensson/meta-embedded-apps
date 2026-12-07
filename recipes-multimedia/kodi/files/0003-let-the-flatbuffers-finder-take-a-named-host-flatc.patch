@@ -1,3 +1,4 @@
+Upstream-Status: Inappropriate [project-specific]
 diff --git a/cmake/modules/buildtools/FindFlatC.cmake b/cmake/modules/buildtools/FindFlatC.cmake
 index 121bcdbdfe9..59a29e1d999 100644
 --- a/cmake/modules/buildtools/FindFlatC.cmake
