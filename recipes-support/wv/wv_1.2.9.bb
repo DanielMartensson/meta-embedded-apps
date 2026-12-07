@@ -8,12 +8,14 @@ LIC_FILES_CHKSUM = "file://COPYING;md5=6cbca01f1c9178aca280e8ff64d85b2f"
 PV = "1.2.9"
 # wv was published from the AbiWord project's own servers, which are offline
 # now; Debian's snapshot archive serves the identical upstream orig tarball.
-SRC_URI = "http://snapshot.debian.org/archive/debian/20120125T034502Z/pool/main/w/wv/wv_${PV}.orig.tar.gz"
+SRC_URI = "http://snapshot.debian.org/archive/debian/20120125T034502Z/pool/main/w/wv/wv_${PV}.orig.tar.gz \
+           file://0001-print-the-colour-table-entry-as-a-string.patch \
+          "
 SRC_URI[sha256sum] = "4c730d3b325c0785450dd3a043eeb53e1518598c4f41f155558385dd2635c19d"
 
 S = "${UNPACKDIR}/wv-${PV}"
 
-inherit autotools
+inherit autotools pkgconfig
 
 # wv's own configure asks pkg-config for libgsf-1 >= 1.13.0: it is a library
 # over libgsf, so libgsf has to be built first and pkg.m4 has to be in
