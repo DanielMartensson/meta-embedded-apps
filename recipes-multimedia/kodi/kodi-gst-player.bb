@@ -47,7 +47,10 @@ SECTION = "graphics"
 # against upstream YtGst is the whole point of reading it.
 FILESEXTRAPATHS:prepend := "${THISDIR}/files:"
 SRC_URI = "file://kodi-gst-player/"
-S = "${WORKDIR}/kodi-gst-player"
+# wrynose unpacks into ${UNPACKDIR} (${WORKDIR}/sources) instead of ${WORKDIR}, so
+# this recipe's own files/kodi-gst-player/ directory lands under it: scarthgap found
+# it at ${WORKDIR}/kodi-gst-player, this branch at ${UNPACKDIR}/kodi-gst-player.
+S = "${UNPACKDIR}/kodi-gst-player"
 
 DEPENDS = " \
     qtbase \
