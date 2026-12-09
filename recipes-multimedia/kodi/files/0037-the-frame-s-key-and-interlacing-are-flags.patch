@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000037 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Mon, 08 Dec 2026 06:00:00 +0100
+Subject: [PATCH 37/38] the decoder reads a frame's key and interlacing state from its flags
+
+  DVDVideoCodecFFmpeg.cpp:814:24: error: 'AVFrame' has no member named 'key_frame'
+  DVDVideoCodecFFmpeg.cpp:819:24: error: 'AVFrame' has no member named 'interlaced_frame'
+  DVDVideoCodecFFmpeg.cpp:1089:38 / 1090:38, DVDVideoCodecDRMPRIME.cpp:585:38 / 586:38:
+      no member named 'interlaced_frame' / 'top_field_first'
+
+AVFrame is declared in libavutil/frame.h, and in the FFmpeg 8.0.3 this recipe
+is given those three are no longer members: the same three facts are flags on
+AVFrame::flags - AV_FRAME_FLAG_KEY (1 << 1), AV_FRAME_FLAG_INTERLACED (1 << 3) and
+AV_FRAME_FLAG_TOP_FIELD_FIRST (1 << 4), all three read in the installed frame.h.
+FFmpeg 7.1 already states the flag form as the current one, so this wording is
+the one that also keeps compiling there.
+
+Same question to the same object, five call sites, the decoder's own drop and
+deinterlace decisions unchanged: key_frame decides m_started and the keyframe
+count, interlaced_frame decides m_interlaced, and the last two carry the
+interlacing of the picture into Kodi's own DVP_FLAG_* set, which is what the
+deinterlace handling and the film's own field order read.
+
+The same three names appear in VAAPI.cpp (writing them), VTB.cpp and DXVA.cpp;
+none of those is compiled here - the recipe passes -DENABLE_VAAPI=OFF and the
+other two are Windows back ends - so they are left to their own back end.
+
+Upstream-Status: Backport [the AV_FRAME_FLAG_* form is upstream FFmpeg's current
+wording; upstream Kodi reads it the same way]
+---
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecFFmpeg.cpp
+@@ -811,12 +811,12 @@
+   }
+   m_dropCtrl.Process(framePTS, m_pCodecContext->skip_frame > AVDISCARD_DEFAULT);
+ 
+-  if (m_pDecodedFrame->key_frame)
++  if (m_pDecodedFrame->flags & AV_FRAME_FLAG_KEY)
+   {
+     m_started = true;
+     m_iLastKeyframe = m_pCodecContext->has_b_frames + 2;
+   }
+-  if (m_pDecodedFrame->interlaced_frame)
++  if (m_pDecodedFrame->flags & AV_FRAME_FLAG_INTERLACED)
+     m_interlaced = true;
+   else
+     m_interlaced = false;
+@@ -1086,8 +1086,8 @@
+ 
+   pVideoPicture->iRepeatPicture = 0.5 * m_pFrame->repeat_pict;
+   pVideoPicture->iFlags = 0;
+-  pVideoPicture->iFlags |= m_pFrame->interlaced_frame ? DVP_FLAG_INTERLACED : 0;
+-  pVideoPicture->iFlags |= m_pFrame->top_field_first ? DVP_FLAG_TOP_FIELD_FIRST: 0;
++  pVideoPicture->iFlags |= (m_pFrame->flags & AV_FRAME_FLAG_INTERLACED) ? DVP_FLAG_INTERLACED : 0;
++  pVideoPicture->iFlags |= (m_pFrame->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST) ? DVP_FLAG_TOP_FIELD_FIRST: 0;
+ 
+   if (m_codecControlFlags & DVD_CODEC_CTRL_DROP)
+   {
+--- a/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecDRMPRIME.cpp
++++ b/xbmc/cores/VideoPlayer/DVDCodecs/Video/DVDVideoCodecDRMPRIME.cpp
+@@ -582,8 +582,8 @@
+ 
+   pVideoPicture->iRepeatPicture = 0;
+   pVideoPicture->iFlags = 0;
+-  pVideoPicture->iFlags |= m_pFrame->interlaced_frame ? DVP_FLAG_INTERLACED : 0;
+-  pVideoPicture->iFlags |= m_pFrame->top_field_first ? DVP_FLAG_TOP_FIELD_FIRST : 0;
++  pVideoPicture->iFlags |= (m_pFrame->flags & AV_FRAME_FLAG_INTERLACED) ? DVP_FLAG_INTERLACED : 0;
++  pVideoPicture->iFlags |= (m_pFrame->flags & AV_FRAME_FLAG_TOP_FIELD_FIRST) ? DVP_FLAG_TOP_FIELD_FIRST : 0;
+   pVideoPicture->iFlags |= m_pFrame->data[0] ? 0 : DVP_FLAG_DROPPED;
+ 
+   if (m_codecControlFlags & DVD_CODEC_CTRL_DROP)

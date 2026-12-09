@@ -176,6 +176,11 @@ SRC_URI = " \
     file://0032-the-ffmpeg-codec-hands-every-frame-to-the-film-window.patch \
     file://0033-let-a-fullscreen-kodi-have-no-title-bar-and-its-border.patch \
     file://0034-build-without-libpostproc-on-ffmpeg-8.patch \
+    file://0035-the-encoder-buffer-sizes-itself.patch \
+    file://0036-the-profile-and-level-names-are-the-av-names.patch \
+    file://0037-the-frame-s-key-and-interlacing-are-flags.patch \
+    file://0038-the-demuxer-asks-the-questions-ffmpeg-8-answers.patch \
+    file://0039-the-client-demuxer-keeps-the-context-open.patch \
     http://mirrors.kodi.tv/build-deps/sources/flatbuffers-23.3.3.tar.gz;unpack=false;sha512sum=4066c94f2473c7ea16917d29a613e16f840a329089c88e0bdbdb999aef3442ba00abfd2aa92266fa9c067e399dc88e6f0ccac40dc151378857e665638e78bbf0 \
     http://mirrors.kodi.tv/build-deps/sources/fstrcmp-0.7.D001.tar.gz;unpack=false;sha512sum=aaeb0227afd5ada5955cbe6a565254ff88d2028d677d199c00e03b7cb5de1f2c69b18e6e8b032e452350a8eda7081807b01765adbeb8476eaf803d9de6e5509c \
     http://mirrors.kodi.tv/build-deps/sources/libudfread-1.1.2.tar.gz;unpack=false;sha512sum=3069feb5db40288beb5b112b285186162a704f0fdd3cf67a17fd4eeea015f2cfcfbb455b7aa7c3d79d00fd095a3fd11cffc7b121dce94d99c3b06a509a8977d2 \

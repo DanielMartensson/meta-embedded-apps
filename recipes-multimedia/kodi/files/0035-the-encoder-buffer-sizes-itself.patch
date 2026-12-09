@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000035 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Mon, 08 Dec 2026 05:00:00 +0100
+Subject: [PATCH 35/36] the encoder buffer sizes itself, not through a removed FFmpeg name
+
+  uint8_t m_Buffer[8 + AV_INPUT_BUFFER_MIN_SIZE];
+
+FFmpeg 6.1.3 defined AV_INPUT_BUFFER_MIN_SIZE (16384) in its public libavcodec/
+avcodec.h, which is how this header got the number. FFmpeg 8.0.3 - what wrynose
+stages - dropped that name; the same upper bound still exists in FFmpeg 8 as
+FF_INPUT_BUFFER_MIN_SIZE, in libavcodec/encode.h, which is one of its own private
+headers: it is not among the libavcodec/*.h installed in this recipe's sysroot, so
+the application cannot reach that name at all.
+
+  AEEncoderFFmpeg.h:47:24: error: 'AV_INPUT_BUFFER_MIN_SIZE' was not declared in this scope
+  AEEncoderFFmpeg.cpp:345:11: error: 'm_Buffer' was not declared in this scope
+
+The array itself is not dead code to delete: IAEEncoder declares 'virtual int
+GetData(uint8_t** data) = 0' in the same release, so the member has to stay a
+valid array. Nothing in this branch ever gives m_BufferSize a value that is not 0,
+and upstream Kodi's own master has dropped this member and GetData outright, so
+what is needed is a size and not a new mechanism. Name the number here: 16384, the
+value FFmpeg states on both sides of the rename.
+
+Upstream-Status: Inappropriate [the constant is private in FFmpeg 8; upstream Kodi
+instead dropped this member outright on master]
+---
+--- a/xbmc/cores/AudioEngine/Encoders/AEEncoderFFmpeg.h
++++ b/xbmc/cores/AudioEngine/Encoders/AEEncoderFFmpeg.h
+@@ -17,6 +17,14 @@
+ /* ffmpeg re-defines this, so undef it to squash the warning */
+ #undef restrict
+ 
++/* The encoder's upper bound for the length of the headers it writes.
++   FFmpeg 6 published this as AV_INPUT_BUFFER_MIN_SIZE in its public
++   libavcodec/avcodec.h, which is where this file got it. FFmpeg 8 kept the
++   number in its own private libavcodec/encode.h as FF_INPUT_BUFFER_MIN_SIZE,
++   and that header is not installed - not in the ffmpeg-8.0.3 this recipe is
++   given - so the constant is named here, same value both sides. */
++static const int ENCODER_HEADER_MIN_SIZE = 16384;
++
+ class CAEEncoderFFmpeg: public IAEEncoder
+ {
+ public:
+@@ -44,7 +52,7 @@
+   AVCodecContext *m_CodecCtx;
+   SwrContext *m_SwrCtx;
+   CAEChannelInfo m_Layout;
+-  uint8_t m_Buffer[8 + AV_INPUT_BUFFER_MIN_SIZE];
++  uint8_t m_Buffer[8 + ENCODER_HEADER_MIN_SIZE];
+   int m_BufferSize = 0;
+   int m_OutputSize = 0;
+   double m_OutputRatio = 0.0;
