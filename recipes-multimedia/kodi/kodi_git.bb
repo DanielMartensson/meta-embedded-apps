@@ -219,8 +219,10 @@ inherit cmake
 # the `build-deps` QA warning that followed it. The package name alone is enough
 # and is what ../kodi-gst-player already does.
 
-# r0.87 is the Python bindings compiled in: -DENABLE_PYTHON=ON with the target
-# 3.12.12 named explicitly, swig-native in DEPENDS, the Groovy/commons archives
+# r0.87 is the Python bindings compiled in: -DENABLE_PYTHON=ON with the staged
+# target interpreter named for cmake's FindPython3 to read its version off, so the
+# include and library paths follow the python3 recipe instead of a 3.12 written
+# into this file, swig-native in DEPENDS, the Groovy/commons archives
 # this recipe fetches unpacked for the codegen classpath, and a JVM named to cmake
 # by the build's local.conf (this collection has no recipe for one). What changes
 # in the package is one thing: kodi.bin gains libpython among its DT_NEEDED
@@ -590,6 +592,29 @@ DEPENDS = " \
 # cmake task on its own, and -DJava_JAVA_EXECUTABLE, which does - both from the
 # build's local.conf. PROOF.md beside this file carries the measurements, and
 # the JVM stays the one input this layer cannot ship.
+# Kodi's dependency lookup goes through pkg-config by name: find_package_with_ver
+# (ASS) at cmake/scripts/common/Macros.cmake:417 and the "Checking for modules
+# 'libavcodec>=60.2.100;libavfilter>=9.3.100;...'" block in the same run. The
+# value classes-recipe/pkgconfig.bbclass:9 leaves PKG_CONFIG_PATH at is empty, so
+# the native pkg-config this recipe names searches host paths only and answers
+#
+#   set_target_properties Can not find target to add properties to: PkgConfig::PC_ASS
+#   Package 'libavcodec' not found  ...  FFmpeg 6.0.0 not found, falling back to internal build
+#
+# with libass.pc, libavcodec.pc and the rest staged in this recipe's sysroot. The
+# fallback is not an option here: every ENABLE_INTERNAL_* above is OFF. Naming
+# the target sysroot's two pkgconfig directories is what lets the lookups see
+# what is already staged.
+# Naming the sysroot is the other half, and it is not cosmetic: the staged .pc
+# files are not relocatable (libass.pc says prefix=/usr), so without PKG_CONFIG_SYSROOT_DIR
+# cmake's imported target is handed '-I/usr/include/harfbuzz', a host path that does
+# not exist, and cmake refuses to generate:
+#
+#   Imported target "PkgConfig::PC_ASS" includes non-existent path
+#       "/usr/include/harfbuzz"
+export PKG_CONFIG_PATH = "${RECIPE_SYSROOT}/usr/lib/pkgconfig:${RECIPE_SYSROOT}/usr/share/pkgconfig:"
+export PKG_CONFIG_SYSROOT_DIR = "${RECIPE_SYSROOT}"
+
 EXTRA_OECMAKE = " \
     -DCORE_PLATFORM_NAME=wayland \
     -DAPP_RENDER_SYSTEM=gles \
@@ -623,9 +648,7 @@ EXTRA_OECMAKE = " \
     -DENABLE_ISO9660PP=OFF \
     -DENABLE_PYTHON=ON \
     -DPYTHON_PATH=${RECIPE_SYSROOT}${prefix} \
-    -DPython3_INCLUDE_DIR=${RECIPE_SYSROOT}${prefix}/include/python3.12 \
-    -DPython3_LIBRARY=${RECIPE_SYSROOT}${prefix}/lib/libpython3.12.so \
-    -DPython3_LIBRARY_RELEASE=${RECIPE_SYSROOT}${prefix}/lib/libpython3.12.so \
+    -DPython3_EXECUTABLE=${STAGING_BINDIR_NATIVE}/python3-native/python3 \
     -Dgroovy_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/groovy-4.0.26 \
     -Dapache-commons-lang_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/commons-lang3-3.17.0 \
     -Dapache-commons-text_SOURCE_DIR=${WORKDIR}/kodi-codegen-deps/commons-text-1.13.0 \
