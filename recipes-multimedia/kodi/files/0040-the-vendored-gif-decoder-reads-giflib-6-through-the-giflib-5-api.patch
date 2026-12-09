@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000040 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Wed, 09 Dec 2026 03:58:00 +0100
+Subject: [PATCH 40/40] the vendored gif decoder reads giflib 6 through the giflib 5 calls
+
+  GifHelper.cpp:58:17: error: too few arguments to function 'GifFileType* DGifOpen(void*, InputFunc, int*)'
+  GifHelper.cpp:60:11: error: 'GifLastError' was not declared in this scope
+  GifHelper.cpp:79:22: error: too few arguments to function 'int DGifCloseFile(GifFileType*, int*)'
+  GifHelper.cpp:187:14: error: 'GifLastError' was not declared in this scope
+
+TexturePacker's gif decoder already knows giflib changed shape - it reads
+GIFLIB_MAJOR at each of these calls - but it reads it as 'is this exactly 5',
+and the giflib this build stages for it is 6.1.0, whose gif_lib.h defines
+GIFLIB_MAJOR 6 and whose libgif.so.7.2.0 is what the link takes. A 6 is therefore
+taken for 'not the 5 API', which lands on the pre-5 calls: the two that never
+pass the error argument, GifLastError() the 6.1.0 library no longer declares,
+and hand-walked extension blocks where the library has DGifSavedExtensionToGCB
+from 5 on. One line per site: those guards become ranges, so 5 and 6 both take
+the newer call, and the GifErrorString() this header carries for the pre-5
+releases stays out for 5 and 6 both, where the library already provides it.
+
+Upstream-Status: Pending
+---
+--- a/tools/depends/native/TexturePacker/src/decoder/GifHelper.cpp
++++ b/tools/depends/native/TexturePacker/src/decoder/GifHelper.cpp
+@@ -52,7 +52,7 @@
+ bool GifHelper::Open(GifFileType*& gif, void *dataPtr, InputFunc readFunc)
+ {
+   int err = 0;
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+   gif = DGifOpen(dataPtr, readFunc, &err);
+ #else
+   gif = DGifOpen(dataPtr, readFunc);
+@@ -73,7 +73,7 @@
+ {
+   int err = 0;
+   int reason = 0;
+-#if GIFLIB_MAJOR == 5 && GIFLIB_MINOR >= 1
++#if GIFLIB_MAJOR > 5 || (GIFLIB_MAJOR == 5 && GIFLIB_MINOR >= 1)
+   err = DGifCloseFile(gif, &reason);
+ #else
+   err = DGifCloseFile(gif);
+@@ -181,7 +181,7 @@
+   if (DGifSlurp(gif) == GIF_ERROR)
+   {
+     int reason = 0;
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+     reason = gif->Error;
+ #else
+     reason = GifLastError();
+@@ -246,7 +246,7 @@
+ 
+   if (m_gif->ImageCount > 0)
+   {
+-#if GIFLIB_MAJOR == 5
++#if GIFLIB_MAJOR >= 5
+     GraphicsControlBlock gcb;
+     if (DGifSavedExtensionToGCB(m_gif, imgIdx, &gcb))
+     {
+--- a/tools/depends/native/TexturePacker/src/decoder/GifHelper.h
++++ b/tools/depends/native/TexturePacker/src/decoder/GifHelper.h
+@@ -128,7 +128,7 @@
+   bool PrepareTemplate(GifFrame &frame);
+   void Release();
+ 
+-#if GIFLIB_MAJOR != 5
++#if GIFLIB_MAJOR < 5
+   /*
+   taken from giflib 5.1.0
+   */
