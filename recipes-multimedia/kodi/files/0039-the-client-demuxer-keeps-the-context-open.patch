@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000039 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Mon, 08 Dec 2026 06:35:00 +0100
+Subject: [PATCH 39/39] the client demuxer stops closing a context it keeps using
+
+  DVDDemuxClient.cpp:191:9: error: 'avcodec_close' was not declared in this scope
+
+FFmpeg 8 dropped avcodec_close; its replacement, avcodec_free_context, also frees
+the AVCodecContext, and this context is neither finished with nor freed here:
+the same function hands it to av_parser_parse2 on the next but one line and then
+reads profile, level, ch_layout, sample_rate, sample_aspect_ratio and framerate
+off it, and it is this stream's own member, freed by the destructor's
+'avcodec_free_context(&m_context)' when the demuxer goes away.
+
+So the close had one real effect - the decoder state is not left open after
+the probe packet - and upstream Kodi's own FFmpeg-8-era master writes exactly
+this without it: avcodec_open2, avcodec_send_packet, nothing else. The context
+stays as the following code expects it.
+
+Upstream-Status: Backport [upstream Kodi master has no close at this site]
+---
+--- a/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxClient.cpp
++++ b/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxClient.cpp
+@@ -188,7 +188,6 @@
+       if (!avcodec_open2(stream->m_context, stream->m_context->codec, nullptr))
+       {
+         avcodec_send_packet(stream->m_context, avpkt);
+-        avcodec_close(stream->m_context);
+       }
+     }
+     av_packet_free(&avpkt);

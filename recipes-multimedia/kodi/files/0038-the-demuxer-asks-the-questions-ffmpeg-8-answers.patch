@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000038 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Mon, 08 Dec 2026 06:30:00 +0100
+Subject: [PATCH 38/39] the demuxer asks FFmpeg 8 the questions FFmpeg 8 still answers
+
+  DVDDemuxFFmpeg.cpp:424:37 / 433:39: 'const AVInputFormat' has no member named 'read_probe'
+  DVDDemuxFFmpeg.cpp:1356:38: 'const struct AVInputFormat' has no member named 'read_seek'
+  DVDDemuxFFmpeg.cpp:1706:23 / 1713:21 / 2558:7: 'av_stream_get_side_data' was not declared
+      in this scope
+
+FFmpeg 8 moved the demuxer's own callbacks out of the public AVInputFormat - what
+is public there now is name, long_name, flags, extensions, codec_tag, priv_class
+and mime_type - and it moved a stream's side data into the codec parameters
+(libavcodec/codec_par.h: coded_side_data, nb_coded_side_data), read through
+av_packet_side_data_get in libavcodec/packet.h.
+
+Side data: one file-local helper for that lookup, then the same six call sites -
+DoVi, mastering display metadata, content light level, the display matrix, and
+the two presence checks in DetermineHdrType - ask it, HDR detection unchanged.
+
+Seeking: m_seekToKeyFrame was set when the demuxer had a read_seek callback; the
+public wording of the same question is the flags - upstream Kodi's own master
+reads 'if (!(m_pFormatContext->iformat->flags & AVFMT_NOTIMESTAMPS))' here, AVFMT_NOTIMESTAMPS
+being 'Format does not need / have any timestamps' in that same header - and this
+patch uses that line.
+
+Probing: the code asked the spdif demuxer, then the dts demuxer, for their score
+of the buffer, and took either over when its score was above AVPROBE_SCORE_MAX /
+4. Asking one named demuxer is not possible any more. av_probe_input_format3 -
+still public, "@param score_ret The score of the best detection" - answers which
+demuxer wins this probe data and by how much, so the patch takes the winner,
+compares its name against spdif and dts, and keeps the file's own threshold.
+
+Upstream-Status: Backport [the coded_side_data and AVFMT_NOTIMESTAMPS wordings
+are upstream Kodi's own on master; the probe has no upstream equivalent because
+master dropped the S/PDIF and DTS guessing instead]
+---
+--- a/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp
++++ b/xbmc/cores/VideoPlayer/DVDDemuxers/DVDDemuxFFmpeg.cpp
+@@ -147,6 +147,18 @@
+   }
+ }
+ 
++static uint8_t* GetStreamSideData(AVStream* pStream, enum AVPacketSideDataType type, size_t* size)
++{
++  // FFmpeg 8 keeps a stream's side data in its codec parameters and reads it with
++  // av_packet_side_data_get (libavcodec/packet.h); this is that lookup, in the shape
++  // this file already uses at these six call sites.
++  const AVPacketSideData* sd = av_packet_side_data_get(pStream->codecpar->coded_side_data,
++                                                      pStream->codecpar->nb_coded_side_data, type);
++  if (size)
++    *size = sd ? sd->size : 0;
++  return sd ? sd->data : nullptr;
++}
++
+ static int interrupt_cb(void* ctx)
+ {
+   CDVDDemuxFFmpeg* demuxer = static_cast<CDVDDemuxFFmpeg*>(ctx);
+@@ -420,27 +432,30 @@
+           // is present, we assume it is PCM audio.
+           // AC3 is always wrapped in iec61937 (ffmpeg "spdif"), while DTS
+           // may be just padded.
+-          const AVInputFormat* iformat2 = av_find_input_format("spdif");
+-          if (iformat2 && iformat2->read_probe(&pd) > AVPROBE_SCORE_MAX / 4)
+-          {
+-            iformat = iformat2;
+-          }
+-          else
+-          {
+-            // not spdif or no spdif demuxer, try dts
+-            iformat2 = av_find_input_format("dts");
+-
+-            if (iformat2 && iformat2->read_probe(&pd) > AVPROBE_SCORE_MAX / 4)
+-            {
+-              iformat = iformat2;
+-            }
+-            else if (trySPDIFonly)
+-            {
+-              // not dts either, return false in case we were explicitly
+-              // requested to only check for S/PDIF padded compressed audio
+-              CLog::Log(LOGDEBUG, "{} - not spdif or dts file, falling back", __FUNCTION__);
+-              return false;
+-            }
++          // FFmpeg 8 made a demuxer's own probe callback private - the public
++          // AVInputFormat is name, long_name, flags, extensions, codec_tag, priv_class
++          // and mime_type only (libavformat/avformat.h) - so one named demuxer's probe
++          // score can no longer be asked for. What is still public in that header is
++          // av_probe_input_format3, whose score_ret is "The score of the best detection":
++          // which demuxer wins this probe data, and with what score. The file's own
++          // threshold, AVPROBE_SCORE_MAX / 4, is kept as it was.
++          int probeScore = 0;
++          const AVInputFormat* probed = av_probe_input_format3(&pd, 1, &probeScore);
++          if (probed && probeScore > AVPROBE_SCORE_MAX / 4 && strcmp(probed->name, "spdif") == 0)
++          {
++            iformat = probed;
++          }
++          else if (probed && probeScore > AVPROBE_SCORE_MAX / 4 && strcmp(probed->name, "dts") == 0)
++          {
++            // not spdif, the probe data says dts
++            iformat = probed;
++          }
++          else if (trySPDIFonly)
++          {
++            // not dts either, return false in case we were explicitly
++            // requested to only check for S/PDIF padded compressed audio
++            CLog::Log(LOGDEBUG, "{} - not spdif or dts file, falling back", __FUNCTION__);
++            return false;
+           }
+         }
+       }
+@@ -1353,7 +1368,11 @@
+ 
+     if (ret >= 0)
+     {
+-      if (m_pFormatContext->iformat->read_seek)
++      // the demuxer callbacks are private to FFmpeg 8; the public part of AVInputFormat
++      // that still answers this is its flags, and a format that carries no timestamps
++      // at all is the one case where seeking on to a keyframe has nothing to seek on.
++      // Upstream Kodi's own master reads the same flag here.
++      if (!(m_pFormatContext->iformat->flags & AVFMT_NOTIMESTAMPS))
+         m_seekToKeyFrame = true;
+       m_currentPts = DVD_NOPTS_VALUE;
+     }
+@@ -1703,21 +1722,21 @@
+ 
+         if (st->hdr_type == StreamHdrType::HDR_TYPE_DOLBYVISION)
+         {
+-          side_data = av_stream_get_side_data(pStream, AV_PKT_DATA_DOVI_CONF, &size);
++          side_data = GetStreamSideData(pStream, AV_PKT_DATA_DOVI_CONF, &size);
+           if (side_data && size)
+           {
+             st->dovi = *reinterpret_cast<AVDOVIDecoderConfigurationRecord*>(side_data);
+           }
+         }
+ 
+-        side_data = av_stream_get_side_data(pStream, AV_PKT_DATA_MASTERING_DISPLAY_METADATA, &size);
++        side_data = GetStreamSideData(pStream, AV_PKT_DATA_MASTERING_DISPLAY_METADATA, &size);
+         if (side_data && size)
+         {
+           st->masteringMetaData = std::make_shared<AVMasteringDisplayMetadata>(
+               *reinterpret_cast<AVMasteringDisplayMetadata*>(side_data));
+         }
+ 
+-        side_data = av_stream_get_side_data(pStream, AV_PKT_DATA_CONTENT_LIGHT_LEVEL, &size);
++        side_data = GetStreamSideData(pStream, AV_PKT_DATA_CONTENT_LIGHT_LEVEL, &size);
+         if (side_data && size)
+         {
+           st->contentLightMetaData = std::make_shared<AVContentLightMetadata>(
+@@ -1725,7 +1744,7 @@
+         }
+ 
+         uint8_t* displayMatrixSideData =
+-            av_stream_get_side_data(pStream, AV_PKT_DATA_DISPLAYMATRIX, nullptr);
++            GetStreamSideData(pStream, AV_PKT_DATA_DISPLAYMATRIX, nullptr);
+         if (displayMatrixSideData)
+         {
+           const double tetha =
+@@ -2555,7 +2574,7 @@
+ {
+   StreamHdrType hdrType = StreamHdrType::HDR_TYPE_NONE;
+ 
+-  if (av_stream_get_side_data(pStream, AV_PKT_DATA_DOVI_CONF, nullptr)) // DoVi
++  if (GetStreamSideData(pStream, AV_PKT_DATA_DOVI_CONF, nullptr)) // DoVi
+     hdrType = StreamHdrType::HDR_TYPE_DOLBYVISION;
+   else if (pStream->codecpar->color_trc == AVCOL_TRC_SMPTE2084) // HDR10
+     hdrType = StreamHdrType::HDR_TYPE_HDR10;
+@@ -2563,7 +2582,7 @@
+     hdrType = StreamHdrType::HDR_TYPE_HLG;
+   // file could be SMPTE2086 which FFmpeg currently returns as unknown
+   // so use the presence of static metadata to detect it
+-  else if (av_stream_get_side_data(pStream, AV_PKT_DATA_MASTERING_DISPLAY_METADATA, nullptr))
++  else if (GetStreamSideData(pStream, AV_PKT_DATA_MASTERING_DISPLAY_METADATA, nullptr))
+     hdrType = StreamHdrType::HDR_TYPE_HDR10;
+ 
+   return hdrType;
