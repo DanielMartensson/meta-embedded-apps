@@ -89,8 +89,30 @@ DEPENDS = " \
     pango \
     fontconfig \
     libxcb \
+    shared-mime-info \
     pkgconfig-native \
 "
+
+# The crates' own build scripts (glib-sys, gobject-sys, the gtk/gio bindings the
+# tray-icon feature pulls) find their library through pkg-config-rs, which
+# refuses a target sysroot unless the build says it is a cross build. The .pc
+# files are staged for this recipe - gtk+-3.0.pc, glib-2.0.pc and gobject-2.0.pc
+# are all in ${RECIPE_SYSROOT}/usr/lib/pkgconfig because gtk+3, glib, gio and
+# cairo are in DEPENDS - and the crate still answers
+#
+#   Package gobject-2.0 was not found in the pkg-config search path
+#   The system library `gobject-2.0' required by crate `gobject-sys' was not found
+#
+# with only the host's default search path in hand. Naming the sysroot and
+# allowing the cross lookup is what makes those staged files visible; cargo
+# itself sets no pkg-config environment of its own. The same applies one crate
+# deeper: gdk-pixbuf-2.0.pc Requires shared-mime-info, and that .pc is staged
+# in the arch-independent ${RECIPE_SYSROOT}/usr/share/pkgconfig, which is where
+# the shared-mime-info recipe installs it - measured in this recipe's own sysroot
+# - so both pkgconfig directories go on the search path.
+export PKG_CONFIG_ALLOW_CROSS = "1"
+export PKG_CONFIG_PATH = "${RECIPE_SYSROOT}/usr/lib/pkgconfig:${RECIPE_SYSROOT}/usr/share/pkgconfig:"
+export PKG_CONFIG_SYSROOT_DIR = "${RECIPE_SYSROOT}"
 
 # What the crates are fetched into, and where the compile then reads them: the
 # class sets `export CARGO_HOME = "${COMPATIBLE_PACKDIR}/cargo_home"`, one directory
