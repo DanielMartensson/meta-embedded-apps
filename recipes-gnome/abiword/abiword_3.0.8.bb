@@ -12,6 +12,7 @@ PV = "3.0.8"
 SRC_URI = "https://gitlab.gnome.org/World/AbiWord/-/archive/release-${PV}/AbiWord-release-${PV}.tar.gz \
            file://0001-the-gtk-word-processor-does-not-need-x11-headers.patch \
            file://0002-the-geometry-from-the-command-line-is-read-without-x11.patch \
+           file://0003-the-combo-box-popdown-is-a-widget.patch \
            file://inline-plugin-lists.py"
 SRC_URI[sha256sum] = "7c490e46f0a6143f84d5c7e3fed246f34486ad70cd55f162c792827607cd7e9a"
 
