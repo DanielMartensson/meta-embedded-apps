@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000001 Mon Sep 17 00:00:00 2001
+From: noname <noreply@example.com>
+Date: Mon, 08 Dec 2026 04:00:00 +0100
+Subject: [PATCH 3/4] the combo box popdown is a widget, not a bare GObject
+
+AbiWord 3.0.8 carries goffice's combo box inside its own tree, and that file
+keeps the popdown in 'GObject *pdc' while the field it takes
+(combo_box->priv->popdown_container) is a 'GtkWidget *'. GLib's g_object_ref
+became a _Generic macro, so it now hands back the argument's own type, and
+GCC 14 - which turns mismatched pointer assignment into an error by default -
+stops the compile:
+
+  go-combo-box.c:176:13: error: assignment to 'GObject *'
+      {aka 'struct _GObject *'} from incompatible pointer type 'GtkWidget *'
+
+The value is a widget everywhere it is used (it is the popdown container a
+gtk_box packed), so the declaration is what was wrong: name it 'GtkWidget *'.
+No cast, no behaviour change - one pointer type that was already a lie.
+
+Upstream-Status: Pending
+---
+--- a/goffice-bits/goffice/gtk/go-combo-box.c
++++ b/goffice-bits/goffice/gtk/go-combo-box.c
+@@ -158,7 +158,7 @@
+ go_combo_box_popup_hide_unconditional (GOComboBox *combo_box)
+ {
+ 	gboolean popup_info_destroyed = FALSE;
+-	GObject *pdc;
++	GtkWidget *pdc;
+ 
+ 	g_return_if_fail (combo_box != NULL);
+ 	g_return_if_fail (GO_IS_COMBO_BOX (combo_box));
