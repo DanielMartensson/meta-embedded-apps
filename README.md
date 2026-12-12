@@ -44,7 +44,7 @@ needs them.
 | Recipe | Needed by | Why |
 | --- | --- | --- |
 | `recipes-multimedia/gstreamer/gstreamer1.0-plugins-good_%.bbappend` | YtGst | adds the Qt6 QML video sink (`qml6glsink`) |
-| `recipes-support/yt-dlp/yt-dlp_2026.08.19.bb` | YtGst | runtime downloader |
+| `recipes-support/yt-dlp/yt-dlp_2026.12.06.bb` | YtGst | runtime downloader |
 | `recipes-qt/qt6/qtwebengine_git.bbappend` | NanoBrowser | keeps QtWebEngine buildable on aarch64 |
 | `recipes-multimedia/kodi/kodi-texturepacker_git.bb` | Kodi | Kodi's own skin-texture packer, out of the same pinned tree and built for the build host: a cross-built Kodi runs its own skin textures through it during its build and cannot run a seat-architecture copy there |
 | `recipes-multimedia/kodi/kodi-jsonschemabuilder_git.bb` | Kodi | Kodi's own JSON-RPC expander, same reason: it writes Kodi's service descriptions into a header during its build |

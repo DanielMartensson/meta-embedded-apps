@@ -14,7 +14,7 @@ SRC_URI = " \
     https://github.com/yt-dlp/yt-dlp/releases/download/${PV}/yt-dlp;unpack=0;name=bin \
     https://raw.githubusercontent.com/yt-dlp/yt-dlp/${PV}/LICENSE;name=license \
 "
-SRC_URI[bin.sha256sum] = "1fa6733c37ea6fb51c99ad8fe785e7b7e5f3246c9b980230329d4fb72ed8d4d6"
+SRC_URI[bin.sha256sum] = "72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d"
 SRC_URI[license.sha256sum] = "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
 
 S = "${UNPACKDIR}"
