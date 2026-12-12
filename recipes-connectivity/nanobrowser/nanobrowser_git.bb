@@ -9,7 +9,7 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 
 SRC_URI = "git://github.com/DanielMartensson/NanoBrowser.git;protocol=https;branch=main"
-SRCREV = "b5e01869c10140799085a20d2c18cadb37c3f977"
+SRCREV = "e0f825b0fb62217984f216289156cfd6ea81f36f"
 
 PV = "0.1+git${SRCPV}"
 
@@ -48,9 +48,17 @@ PV = "0.1+git${SRCPV}"
 # second title bar on top of the one the browser draws - two sets of
 # minimize/maximize/close buttons.
 #
+# r0.33 moves to upstream's NANOBROWSER_DEFAULT_CHROMIUM_GPU (NanoBrowser
+# e0f825b) and sets it to off: wrynose's Qt WebEngine 6.11.3 hands Chromium
+# Ozone, whose GL layer asks for an EGL display a Wayland compositor does not
+# give a child process, so the GPU process died before the page was fetched
+# (measured, PROOF.md). scarthgap's 6.5 never asked, which is why r0.32 ran
+# there with the GPU.
 # r0.20 and earlier carried the VPU handover (which moved a YouTube video to a
 # gst-launch pipeline); r0.19 added the reload button and the implicit sizes.
-PKGR = "r0.32"
+# One more than the installed r0.32, so the deb this produces installs over
+# what the boards carry; the reason is the GPU default, not a source refresh.
+PKGR = "r0.33"
 
 # Need Qt 6.8 with WebEngine. QtWebEngine on aarch64 additionally requires the
 # Clang toolchain (meta-clang) to build the engine itself.
@@ -65,6 +73,10 @@ DEPENDS:append = " qtdeclarative-native"
 
 # OpenGL is the measured winner on this SoC; see the note above PKGR.
 EXTRA_OECMAKE:append = " -DNANOBROWSER_DEFAULT_RENDERER=opengl"
+# and the GPU mode that goes with it: measured in PROOF.md. Kept as a -D so the
+# switch NANOBROWSER_CHROMIUM_GPU=full|raster|off still compares modes on a
+# board without rebuilding - the environment always wins over this default.
+EXTRA_OECMAKE:append = " -DNANOBROWSER_DEFAULT_CHROMIUM_GPU=off"
 
 # The project has no install() rule; the QML module is compiled into the binary
 # via qt_add_qml_module, so a single executable is enough.

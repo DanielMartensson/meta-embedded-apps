@@ -61,3 +61,49 @@ D-Bus for UPower when a page calls `navigator.getBattery()`, and YouTube does:
 without the service Chromium prints three
 `org.freedesktop.UPower was not provided by any .service files` errors on the
 console. The board has no battery, and UPower answers "on line power".
+
+## 2026-12-12, STM32MP257F seat, wrynose: why the build says GPU off
+
+NanoBrowser's own README carries `NANOBROWSER_CHROMIUM_GPU=full` at 9.33 fps
+on `Vivante GCNANOULTRA31_VIP2`, so the GPU path was available on this SoC for a
+Chromium that could get a GL context; scarthgap's Qt WebEngine 6.5 never asked
+Ozone for an EGL display. On wrynose's 6.11.3 the
+binary's Chromium went over Ozone, and Ozone's GL layer asks for an EGL display
+a Wayland compositor does not give a child process, so the GPU process dies
+before the page is fetched. Measured on the seat, three runs in a row:
+
+* `NANOBROWSER_CHROMIUM_GPU` unset (this build's renderer is OpenGL, so the
+  upstream rule gives `full`): 17 of these lines inside 22 s, and no process
+  left:
+  ```
+  [9789:9815] ERROR .../qtwebengine/6.11.3/src/3rdparty/chromium/ui/gl/egl_util.cc:92
+      EGL Driver message (Critical) eglInitialize: Failed to get system egl display
+  [9789:9815] ERROR .../ui/gl/gl_display.cc:640 eglInitialize OpenGL failed with
+      error EGL_NOT_INITIALIZED, trying next display type
+  [9789:9815] ERROR .../ui/gl/gl_display.cc:675 Initialization of all EGL display types failed.
+  [9789:9815] ERROR .../ui/ozone/common/gl_ozone_egl.cc:26 GLDisplayEGL::Initialize failed.
+  ```
+* `NANOBROWSER_CHROMIUM_GPU=raster`: the same three lines, 17 of them, no
+  process left (`process: 0`).
+* `NANOBROWSER_RENDERER=vulkan` with the GPU unset: the same three lines, 17
+  of them, no process left. Vulkan is not the escape on this board.
+* `NANOBROWSER_CHROMIUM_GPU=off`: the page arrives and the window is on the
+  panel:
+  ```
+  qml: NanoBrowser[timing]: qml ready at 1105 ms
+  qml: NanoBrowser[timing]: first frame at 1451 ms
+  qml: NanoBrowser[timing]: load started: https://example.com/ at 1453 ms
+  qml: NanoBrowser[timing]: load finished: https://example.com/ at 2042 ms
+  qml: NanoBrowser[timing]: page ttfb 620 ms, dom 877 ms, load 878 ms, 0 kB in 1 resources
+  qml: NanoBrowser[timing]: page 49.2 fps over 3.0 s while scrolling
+  ```
+  A screenshot taken 9 s apart with the window open gave identical pixels
+  (mean 134.9, sd 99.4, 1791 colours, `nb-A.png`/`nb-B.png`), which is what a
+  finished, idle page should do; the same shot against the empty desktop
+  differs.
+
+So the build sets `-DNANOBROWSER_DEFAULT_CHROMIUM_GPU=off`, the knob the
+upstream commit `e0f825b` added, and `NANOBROWSER_CHROMIUM_GPU` still overrides
+it at run time, which keeps the modes comparable without a rebuild. What is
+lost on this board: WebGL and every GPU pixel of the page. What is not: Qt
+Quick's own GL, the VPU decode path and the panel's frame rate.
