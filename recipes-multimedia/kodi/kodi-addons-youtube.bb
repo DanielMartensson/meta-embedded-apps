@@ -8,14 +8,18 @@ patch) - with the dependency in place Kodi refuses to enable the plugin at all, 
 and the plugin's own default for that path (kodion.video.quality.isa) is off, so \
 nothing reaches for the missing demuxer."
 
-# Measured on the seat, and the reason this plugin sits installed but idle: Kodi
-# reads its addon.xml, finds every import satisfied, and then refuses it with
-# `plugin.video.youtube failed to start` - the same line it puts against its own
-# bundled service.xbmc.versioncheck. The cause lives in the Kodi recipe beside
-# this file: Kodi is built with -DENABLE_PYTHON=OFF, so there is no embedded
-# Python for any plugin to run on, and nothing in this recipe can answer that.
-# PROOF.md beside this file carries the log, the readelf that shows the binary
-# is not linked to libpython, and what turning the switch on would take.
+# The interpreter question belongs to the Kodi recipe beside this file, and on
+# this branch it is answered the other way round: kodi_git.bb:228 states that r0.87
+# is "the Python bindings compiled in", built with -DENABLE_PYTHON=ON and the staged
+# target interpreter named for cmake's FindPython3, and the deb's own Depends read
+# `libpython3.14-1.0 (>= 3.14.7)` and `python3`. A Python plugin therefore has an
+# interpreter to run on here. What this comment records is the scarthgap-era
+# measurement, kept because PROOF.md beside this file carries it: that build's
+# kodi.bin was not linked to libpython at all, and Kodi answered `plugin.video.youtube
+# failed to start` for this plugin and for its own bundled service.xbmc.versioncheck
+# while every import in addon.xml resolved. The seat-side half still owed on this
+# branch is the plugin playing a video - which needs the user's own API key in the
+# add-on's settings, never in a commit, log or README.
 HOMEPAGE = "https://github.com/anxdpanic/plugin.video.youtube"
 LICENSE = "GPL-2.0-only & Apache-2.0 & MPL-2.0 & LGPL-2.1-only & BSD-3-Clause & MIT"
 LIC_FILES_CHKSUM = " \
