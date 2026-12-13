@@ -399,6 +399,41 @@ MPEG-TS and take the ordinary `hlsdemux`/`tsdemux` path; the list's remaining
 five entries run from 1080p30 down to 216p50. The list stays on the seat: the
 repository carries the mechanism, not the addresses.
 
+### The wrynose seat, reading a list instead of one address
+
+The round above was run against SVT 1's own master URL. At the wrynose seat the
+same player was asked to read a generated playlist instead: the `Free-TV/IPTV`
+master `playlist.m3u8`, 585 656 bytes and 2 190 channels, staged on the card at
+`/gamedata/media/iptv/free-tv.m3u8` (the repository carries the mechanism, not
+the addresses; the card keeps the file, nothing is committed here). Read out of
+that file, the group `Sweden` answers 9 HLS entries and the group `France` 23.
+Six of them were opened one at a time through Kodi's own JSON-RPC on 2026-12-13
+00:5x-01:0x - Expressen TV, Västmanlands TV and Sundskanalen from `Sweden`,
+CGTN Français, Air Connect TV and Handicap TV from `France` - with the round in
+`/gamedata/installs/iptv-round2.sh` and Kodi's own log at
+`/gamedata/media/iptv3.log`.
+
+`Player.Open` answered `"OK"` for all six. `Player.GetProperties` with
+`time,speed,live` answered `speed=1` for Sundskanalen, Air Connect TV and
+Handicap TV - playing at normal speed - and `speed=0` only for CGTN Français,
+whose failure is DNS before Kodi has anything to decode: `ffmpeg[...]: [tcp]
+Failed to resolve hostname livefr.cgtn.com: Name or service not known`, then
+`[hls] parse_playlist error Input/output error
+[https://livefr.cgtn.com/1000f/prog_index.m3u8]`. For the feeds that reached
+their playlist Kodi names the input and shows the segments it pulls: `Input #0,
+hls, from 'https://tv.airconnectradio.com/live.m3u8'` with `stream_1197131.ts`
+through `stream_1197135.ts` fetched across the sample window, and the same
+`Creating InputStream` line it writes for a file. No process holds a
+`/dev/videoN` for these: an HLS feed goes through Kodi's own FFmpeg codec, the
+VPU hand-off measured at the top of this file being the rule for a film on the
+disk.
+
+What these six still owe is the playhead number: `speed=1` plus a moving segment
+window is a stream that plays, but the sampler in that round printed no `time`
+value (its quoting, not Kodi's), so the time-against-wall-clock pair is the
+half to redo. `/gamedata/installs/iptv-probe.py` on the card is the script that
+prints that pair; it ran against the same six URLs.
+
 ## How to run it on the seat
 
 `README.md` beside this file carries the start line (`/usr/bin/kodi --standalone -fs`)
