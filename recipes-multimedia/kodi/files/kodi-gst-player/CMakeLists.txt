@@ -76,6 +76,13 @@ target_link_libraries(kodi-gst-player PRIVATE Qt6::Quick Qt6::Network Qt6::Widge
 # opens a window of its own, which can neither be dragged nor resized, and the
 # panel keeps working over it.
 find_package(Qt6 QUIET COMPONENTS WaylandClient)
+# Qt 6.11 keeps the private target in a package of its own: finding the module
+# defines Qt6::WaylandClient but not Qt6::WaylandClientPrivate, so the check
+# below answered no and every build took the sink's-own-window fallback. Ask for
+# the private package by name before testing the target.
+if(NOT TARGET Qt6::WaylandClientPrivate)
+    find_package(Qt6 QUIET COMPONENTS WaylandClientPrivate)
+endif()
 pkg_check_modules(GST_WAYLAND QUIET IMPORTED_TARGET gstreamer-wayland-1.0)
 if(TARGET Qt6::WaylandClientPrivate AND GST_WAYLAND_FOUND)
     target_compile_definitions(kodi-gst-player PRIVATE YTGST_WAYLAND_EMBED)

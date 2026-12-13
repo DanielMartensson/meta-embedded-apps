@@ -21,6 +21,10 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # changes, so it is pinned above what the boards already carry (r0.4 went on
 # the STM32MP25 seat by hand during the measurement runs). Pinning keeps a
 # later build from producing a deb that dpkg would refuse to install over it.
+# r0.8 loads Qt6::WaylandClientPrivate before testing it: Qt 6.11 defines that
+#   target in a package of its own, and asking for the module alone compiled the
+#   sink-owns-its-window fallback again, so a film opened in a window of its own
+#   with nothing to hold the frame and fullscreen with nothing to act on.
 # r0.7, two answers to a look at the panel with a film on it:
 #   * The three controls a film on the disk has nothing to do - resolution,
 #     fullscreen, download - used to be left out of the row, which left holes
@@ -37,7 +41,7 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # r0.6 hid the fullscreen button for a film; this round draws it greyed instead,
 # for the reason measured on the seat: the picture's window is already the size
 # of the whole output, so a press of that button changed nothing at all.
-PKGR = "r0.7"
+PKGR = "r0.8"
 
 SECTION = "graphics"
 
