@@ -9,12 +9,16 @@ LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 
 SRC_URI = "git://github.com/DanielMartensson/YtGst.git;protocol=https;branch=main"
-SRCREV = "9cb2a60806907c6ac91fa3924ea17f910f2172af"
+SRCREV = "dc8e895f6303b31b00b2a0d10f82bfff91941498"
 
 PV = "0.1+git${SRCPV}"
 # PKGR: the PR-server counter (PRAUTO) resets to r0.0 whenever the recipe
 # changes; pin it so the deb stays >= the version already installed on the
-# boards. r0.48 adds a build-time renderer choice (YTGST_DEFAULT_RENDERER) and
+# boards. r0.49 lets the embedding check find Qt6::WaylandClientPrivate: Qt 6.11
+# defines that target in a package of its own, and asking for the module alone
+# compiled the sink-owns-its-window fallback on every build, so the seat showed
+# the picture in a window of its own and fullscreen had nothing to act on.
+# r0.48 adds a build-time renderer choice (YTGST_DEFAULT_RENDERER) and
 # lets YTGST_RENDERER=vulkan force Vulkan explicitly; the board build now picks
 # OpenGL, measured at 0.79 s to the panel's first frame against 4.05 s on
 # Vulkan, with 39.1 % of a core instead of 46.6 % (see the README). r0.47 builds from upstream main alone: every change that used to
@@ -89,7 +93,7 @@ PV = "0.1+git${SRCPV}"
 # the Vulkan RHI adaptation. r0.17 carries the fix that starts the pipeline on a
 # worker thread so the player-window compositor keeps running. r0.11 carries the
 # source fixes that used to be applied as a patch.
-PKGR = "r0.48"
+PKGR = "r0.49"
 
 # Qt 6.8 (Quick/Network/Widgets/WaylandCompositor) and GStreamer core + GL
 # library (gstgl); the compositor module is what shows the waylandsink picture
