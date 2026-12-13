@@ -107,3 +107,53 @@ upstream commit `e0f825b` added, and `NANOBROWSER_CHROMIUM_GPU` still overrides
 it at run time, which keeps the modes comparable without a rebuild. What is
 lost on this board: WebGL and every GPU pixel of the page. What is not: Qt
 Quick's own GL, the VPU decode path and the panel's frame rate.
+
+## 2026-12-13, same seat: WebGL, asked directly
+
+`/gamedata/media/webgl.html` on the card is a page that reports its own state: it asks for a
+context, compiles a shader pair, links a program, draws a full-screen
+triangle for four seconds and prints what it got (`WEBGLPROBE webgl2`,
+`... fps <n>`). It is served from the card at 127.0.0.1:8000 so no DNS is
+involved.
+
+| `NANOBROWSER_CHROMIUM_GPU` | renderer | the page's answer |
+|---|---|---|
+| `off` | OpenGL | `WEBGLPROBE no context` (page loads, 49 fps scroll) |
+| `raster` | OpenGL | no probe line: the page is never fetched |
+| `full` | OpenGL | no probe line |
+| `raster` | Vulkan | no probe line |
+
+With the GPU process enabled every attempt dies in the same place:
+
+    EGL Driver message (Critical) eglInitialize: Failed to get system egl display
+    eglInitialize OpenGL failed with error EGL_NOT_INITIALIZED, trying next display type
+    eglInitialize OpenGLES failed with error EGL_NOT_INITIALIZED
+    Initialization of all EGL display types failed.
+    GLDisplayEGL::Initialize failed.
+
+`--use-gl` is fixed by this Qt WebEngine build: `software`, `primary`,
+`secondary` and `dummy` are all refused with
+`--use-gl=<name> is not supported with the current configuration`, and
+`angle` is accepted only to fail in the same `eglInitialize`. Dropping the
+sandbox (`QTWEBENGINE_DISABLE_SANDBOX=1`, `--no-sandbox --disable-gpu-sandbox`)
+changes nothing, so the sandbox is not what keeps the GPU child from an EGL
+display. `EGL_PLATFORM=wayland` and the Ozone feature switches (`OzoneSurfaceless`,
+`WaylandSessionManagement`) change nothing either.
+
+So on this seat the vendor driver `/vendor/lib/libEGL.so.1.5.0` answers a
+plain `eglInitialize` - the system/surfaceless display Chromium's GPU child
+asks for - with "Failed to get system egl display", while weston's own GL,
+which renders through a compositor-owned context, works. Chromium's WebGL
+needs its own GL context in that child, therefore WebGL needs an EGL the
+driver will not give. CPU WebGL is out for the same reason: this Qt WebEngine
+carries no software GL, and SwiftShader in Chromium 13x runs inside the GPU
+child, so `--enable-unsafe-swiftshader` with `--disable-gpu` (what `off` does)
+still gives no context.
+
+Conclusion, measured rather than assumed: keeping
+`-DNANOBROWSER_DEFAULT_CHROMIUM_GPU=off` costs WebGL alone. Enabling the GPU
+costs the whole page. To get WebGL here Qt WebEngine would have to be built
+with a GL that does not ask that vendor driver for a system display - a
+build change in qtwebengine, not a switch in this recipe - and it is not worth
+paying for: no page used at the seat (SVT, Wikipedia, DuckDuckGo, YouTube,
+example.com, the app's own pages) draws WebGL.
