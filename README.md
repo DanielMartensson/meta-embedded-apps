@@ -1,6 +1,8 @@
 # meta-embedded-apps
 
-Yocto `scarthgap` layer: the applications that run on the seat. One screen long
+Yocto `wrynose` layer (openembedded-core describes this tree as `yocto-6.0.4`, which is
+the Yocto OpenSTLinux 6.18 builds from; the `scarthgap` branch beside it is the older
+BSP's copy): the applications that run on the seat. One screen long
 on purpose -- everything that was measured, tried or patched lives in the detail
 file next to the recipe that owns it. The games and the engines they run on live
 in `meta-good-old-games`, and everything that is OS-level lives in
@@ -20,10 +22,25 @@ meant to be read from.
 | AbiWord | `recipes-gnome/abiword/abiword_3.0.8.bb` | [GNOME's AbiWord](https://gitlab.gnome.org/World/AbiWord), pinned to the `release-3.0.8` tag | installed | GTK+3 word processor: a document read and written through libgsf and wv, `--to=` conversion, `--geometry`, printing; its window, its page and the ink of the document's own text lines are measured on the panel |
 | YtGst | `recipes-multimedia/ytgst/ytgst_git.bb` | [DanielMartensson/YtGst](https://github.com/DanielMartensson/YtGst), pinned to a commit | installed | YouTube client on GStreamer + yt-dlp with V4L2 hardware decode; picture in a Wayland subsurface of its own window, `YTGST_*` switches |
 | Kodi | `recipes-multimedia/kodi/kodi_git.bb` | [xbmc/xbmc](https://github.com/xbmc/xbmc), pinned to the commit its own `21.3-Omega` tag carries on the `Omega` branch | installed: `kodi` | media centre and IPTV player: an `#EXTM3U` channel list walked item by item, HLS masters demuxed through the seat's ffmpeg and drawn in a Wayland window of its own over GLES 2 and the seat's EGL; `services.webserver` is off by default, so its JSON-RPC is driven over Kodi's own TCP port; a film already on the disk is not decoded here at all - Kodi execs the panel app beside it, and that app hardware-decodes it; embedded Python has been on since r0.87, measured as `libpython3.12.so.1.0` inside the 46 `DT_NEEDED` entries of the packaged `kodi.bin`, where r0.86 carried none |
-| kodi-gst-player | `recipes-multimedia/kodi/kodi-gst-player.bb` | none of its own: this layer's fork of YtGst, kept in the Kodi recipe's `files/kodi-gst-player` tree | installed: `kodi-gst-player` | the player Kodi calls for a film and for an http(s) channel: it opens the file or stream on `/dev/video5` with `v4l2slh264dec`, reads an HLS CMAF master's init and fragments itself (SVT 1, 1080p50) or leaves MPEG-TS to `hlsdemux`/`tsdemux`, draws the YtGst control panel over the picture and hands ESC back to Kodi when it closes |
-| Kodi's YouTube plugin | `recipes-multimedia/kodi/kodi-addons-youtube.bb` | [anxdpanic/plugin.video.youtube](https://github.com/anxdpanic/plugin.video.youtube) plus the repo's own `script.module.*` zips from `mirrors.kodi.tv` | installed, playing | the search front end whose film then leaves Kodi for the panel app; one patch drops the plugin's import of a binary addon this board has no build of. It plays now: with Kodi's embedded Python on, the seat's log shows `initializing python engine`, `-->Python Interpreter Initialized<--` and the plugin's own `service_runner` lines, and a play resolves a real address - `OpenFile: https://manifest.googlevideo.com/api/manifest/hls_variant/...`, then `ExecuteAppLinux: "/usr/bin/kodi-gst-player" "https://manifest.googlevideo.com/..."`. That address is signed for `inputstream.adaptive`'s iOS reader and answers 400 to any plain client, even one replaying every header its own path names; what it carries is the watch page in its `/Referer/` part, and the panel app reads the id from there and resolves the film with yt-dlp instead - measured `the address names youtube film aqz-KE-bpKQ, resolving it`, then `resolved 312 m3u8_native 1080p 60 fps` with the sink holding 55-60 fps while `/proc/<pid>/fd` held `/dev/video5` and the sound server client beside it. Browsing and search need a personal API key in the add-on's `api_keys.json` (kept on the seat, never in this repo); without one, search answers `YouTube: key.requirement`. A Kodi hand-off has no resolution menu to click, so the panel app now asks for the seat's own 1080p60 rung there instead of its 480p menu default - which is what `resolved 231 m3u8_native 480p 30 fps` measured before. `PROOF.md` carries the API-key measurement, both runs and these counts |
+| kodi-gst-player | `recipes-multimedia/kodi/kodi-gst-player.bb` | none of its own: this layer's fork of YtGst, kept in the Kodi recipe's `files/kodi-gst-player` tree | installed: `kodi-gst-player` | the player Kodi calls for a film and for an http(s) channel: it opens the file or stream on `/dev/video0` with `v4l2slh264dec`, reads an HLS CMAF master's init and fragments itself (SVT 1, 1080p50) or leaves MPEG-TS to `hlsdemux`/`tsdemux`, draws the YtGst control panel over the picture and hands ESC back to Kodi when it closes |
+| Kodi's YouTube plugin | `recipes-multimedia/kodi/kodi-addons-youtube.bb` | [anxdpanic/plugin.video.youtube](https://github.com/anxdpanic/plugin.video.youtube) plus the repo's own `script.module.*` zips from `mirrors.kodi.tv` | installed, playing | the search front end whose film then leaves Kodi for the panel app; one patch drops the plugin's import of a binary addon this board has no build of. It plays now: with Kodi's embedded Python on, the seat's log shows `initializing python engine`, `-->Python Interpreter Initialized<--` and the plugin's own `service_runner` lines, and a play resolves a real address - `OpenFile: https://manifest.googlevideo.com/api/manifest/hls_variant/...`, then `ExecuteAppLinux: "/usr/bin/kodi-gst-player" "https://manifest.googlevideo.com/..."`. That address is signed for `inputstream.adaptive`'s iOS reader and answers 400 to any plain client, even one replaying every header its own path names; what it carries is the watch page in its `/Referer/` part, and the panel app reads the id from there and resolves the film with yt-dlp instead - measured `the address names youtube film aqz-KE-bpKQ, resolving it`, then `resolved 312 m3u8_native 1080p 60 fps` with the sink holding 55-60 fps while `/proc/<pid>/fd` held `/dev/video0` and the sound server client beside it. Browsing and search need a personal API key in the add-on's `api_keys.json` (kept on the seat, never in this repo); without one, search answers `YouTube: key.requirement`. A Kodi hand-off has no resolution menu to click, so the panel app now asks for the seat's own 1080p60 rung there instead of its 480p menu default - which is what `resolved 231 m3u8_native 480p 30 fps` measured before. `PROOF.md` carries the API-key measurement, both runs and these counts |
 
 ### IPTV on the seat
+
+The V4L2 indices are per boot, and this branch's boot gives two: `/dev/video0`
+and `/dev/video1` (measured on the seat, `ls -l /dev/video*` on 14 Dec 2026), where
+the scarthgap-era rows of this file wrote `/dev/video5`. The decoder path is the
+same `v4l2slh264dec` on the same Vivante H264 block, so only the name of the
+subsurface device changes between the branches, and every row below was re-measured
+against `/dev/video0` on wrynose: Kodi's hand-off of a local film and of the SVT 1
+HLS master both hold that device, at 24.5 % of a core for the film and 31.9 % for
+the live channel, against 77 % for Kodi's own FFmpeg decode.
+
+The hand-off rule itself is not in this layer: a Kodi player map has to sit in the
+weston session user's own home, `/home/weston/.kodi/userdata/playercorefactory.xml`,
+uid/gid 1000, 1383 B, and that file is written by the OS layer's
+`recipes-st/images/st-image-weston.bbappend` as a rootfs post-process, because a
+package cannot own a directory under `/home` of a user it does not create.
 
 The channel lists stay off this repository: they come from Free-TV/IPTV,
 which carries no LICENSE file, so they live on the seat under
@@ -31,7 +48,7 @@ which carries no LICENSE file, so they live on the seat under
 `kodi-gst-player`. The Swedish list's first entry is SVT 1's HLS master: the
 fork picks the 1080p50 CMAF rung and reads its init and fragments itself,
 because this GStreamer has no fMP4 demuxer; measured 1920x1080 on the 50 fps
-timeline on `/dev/video5`, both media clocks at 100.000 % over 9.5 min and no
+timeline on `/dev/video0`, both media clocks at 100.000 % over 9.5 min and no
 stall. SVT 2,
 SVT 24 and Kunskapskanalen are 720p50 MPEG-TS on the same host and take the
 ordinary `hlsdemux`/`tsdemux` path. `PROOF.md` has the runs.
