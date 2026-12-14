@@ -434,6 +434,53 @@ value (its quoting, not Kodi's), so the time-against-wall-clock pair is the
 half to redo. `/gamedata/installs/iptv-probe.py` on the card is the script that
 prints that pair; it ran against the same six URLs.
 
+### The next image: the same list, opened by a fresh card, now can reach the panel app
+
+The 2026-12-13 round above was measured before this image's
+`playercorefactory.xml` started naming the panel app for `http(s)` streams, and
+before a flash wiped the home that held the old rule. The rule now on the card
+(1383 B, the post-process's own file) prepends two rules: films on the disk by
+extension, and `internetstream="true"` for a live stream. Kodi's own log then
+carries `ExecuteAppLinux: "/usr/bin/kodi-gst-player" "<address>"` when it hands
+one over - in the 2026-12-14 round, three times: the YouTube add-on's manifest,
+the SVT 1 master and the CGTN Français list. Not every row handed off; the ones
+that did not were played by `kodi.bin` itself, at 34-70 % of a core through the
+same window, so on this image both players are reachable for a stream and `ps`
+says which one has it. A hand-off that ends is logged `ExecuteAppLinux:
+Failure: 15` - the app's exit status 15 - and not as a clean line.
+
+The round, one item at a time, `Player.Open` then three samples then
+`Player.Stop`: the YouTube add-on's `plugin://plugin.video.youtube/play/?video_id=aqz-KE-bpKQ`
+(no API key on that card at all - the plugin's own fallback resolved a real
+`https://manifest.googlevideo.com/api/manifest/hls_variant/...` address and Kodi
+handed it to the app), SVT 1 `https://svt-live-channel.akamaized.net/l4/se/svt1/master.m3u8`,
+Expressen TV, Sundskanalen, CGTN Français, Air Connect TV, Handicap TV, then the
+film `/gamedata/media/motion60.mp4`. `Player.Open` answered `"OK"` for every one,
+and `Player.Stop` `"OK"` after it. The panel app's own numbers while Sundskanalen
+played: 51 % of a core, RSS 288 212 KiB; while the film played: RSS 197 272 KiB,
+and its `/proc/<pid>/fd` held `/dev/video0` with argv
+`/usr/bin/kodi-gst-player /gamedata/media/motion60.mp4`.
+
+Two facts about the RPC that cost this round a wrong turn. Kodi's server on this
+build answers a request when the client closes its write side, not on a newline:
+a client that sends one JSON object plus `\n`, `\r\n` or two newlines and keeps
+the socket open times out on every port it tries, while `printf '<json>' ; sleep 1 | nc 127.0.0.1 9090`
+answers. And `Player.GetProperties` rejects the whole call when one property is
+not in this build's enum: `percent` answers
+`-32602 ... array element at index 3 does not match`, so the sampler must ask
+for `time,totaltime` or `speed,live` and nothing else.
+
+That also settles the playhead paragraph above from the other side: when the
+panel app plays, Kodi's own player reports `time` 0 and `totaltime` 0 for the
+whole item, because Kodi has handed the decode off and is not the player any
+more. The pair to measure for these rows is the app's progress, not Kodi's, and
+the app is a separate process with its own log and its own `/dev/videoN`.
+
+A local `.m3u8` behaves like a file, not like a stream: opening
+`/gamedata/media/hls/test.m3u8` made the rule hand `/gamedata/media/hls/seg000.ts`
+to the app - the resolved segment, not the playlist - which is the extension
+match doing what it says.
+
 ## How to run it on the seat
 
 `README.md` beside this file carries the start line (`/usr/bin/kodi --standalone -fs`)

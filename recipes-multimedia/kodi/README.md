@@ -6,7 +6,9 @@ the one whose `playercorefactory.xml` rule execs the panel app
 (`/usr/bin/kodi-gst-player`, built by `kodi-gst-player.bb` beside this file), and what decodes
 the film on the VPU. Kodi's own FFmpeg stays a build and fallback detail; no film
 played through this wiring reaches it - measured on the seat, while a film played,
-the app's `/proc/<pid>/fd` list held `/dev/video5` and `kodi.bin`'s held none.
+the app's `/proc/<pid>/fd` list held `/dev/video0` and `kodi.bin`'s held none.
+(`video5` was the number in the earlier round: the number is the boot's, not the
+file's, so quote the one the boot gives.)
 
 ## Start it fullscreen, which is what takes the window bar away
 
@@ -27,6 +29,31 @@ Closing things, since the bar is gone: **ESC** on the seat's keyboard closes the
 film (measured by hand on the seat's own Dell keyboard), the panel app draws its
 own **X** for the same thing, and Kodi itself is stopped with
 `systemctl --user stop kodi-gst`.
+
+## Drive it from a script: the JSON-RPC on TCP 9090
+
+Kodi here answers JSON-RPC on plain TCP 9090 - `services.webserver` is off in
+this image, so there is no HTTP helper to reach for. Send one JSON object per
+connection and close the write side; that close is what makes it answer:
+
+    q() { ( printf "%s" "$1"; sleep 1 ) | nc 127.0.0.1 9090; }
+    q '{"jsonrpc":"2.0","method":"Player.Open","params":{"item":{"file":"https://…/master.m3u8"}},"id":1}'
+    # {"id":1,"jsonrpc":"2.0","result":"OK"}
+
+A client that terminates the object with `\n` (or `\r\n`, or two of them) and
+keeps the socket open gets no answer at all on this build. `Player.Stop` takes
+`{"playerid":1}` and answers `OK` the same way.
+
+Ask `Player.GetProperties` only for the names this build's enum knows - `time`,
+`totaltime`, `speed`, `live` - because one unknown name invalidates the whole
+call: `percent` answers `-32602 … array element at index 3 does not match`,
+with the rest of the list never read.
+
+While the panel app plays, Kodi's own player reports `time` 0 and `totaltime` 0
+for the item: Kodi handed the decode off and is not the player any more. Measure
+the app instead - `ps`, its argv, `/proc/<pid>/fd` for `/dev/videoN` - and the
+log line `ExecuteAppLinux: "/usr/bin/kodi-gst-player" "<address>"` that announces
+the hand-off. A hand-off that ends is logged `ExecuteAppLinux: Failure: 15`.
 
 ## Install on the seat
 
