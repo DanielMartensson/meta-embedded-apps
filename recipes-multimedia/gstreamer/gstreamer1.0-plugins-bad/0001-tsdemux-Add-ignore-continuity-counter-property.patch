@@ -1,0 +1,132 @@
+From: Mathieu Duponchelle <mathieu@centricular.com>
+Subject: [PATCH] tsdemux: Add ignore-continuity-counter property
+
+Add a property for explicitly ignoring mismatched / broken continuity
+counters, for use in HLS playback where some streams are generated with
+broken continuity counters across fragment boundaries.
+
+Backported from GStreamer 1.30 (upstream commit 0fcf108d8c05d126d6073f2655715cf6ef26ca58)
+to 1.28.5. The property is set on HLS tsdemux elements by adaptivedemux2,
+and explicitly by the applications that build their own hlsdemux -> tsdemux
+chain.
+
+Upstream-Status: Backport
+---
+--- a/gst/mpegtsdemux/tsdemux.c
++++ b/gst/mpegtsdemux/tsdemux.c
+@@ -299,6 +299,7 @@
+   PROP_EMIT_STATS,
+   PROP_LATENCY,
+   PROP_SEND_SCTE35_EVENTS,
++  PROP_IGNORE_CONTINUITY_COUNTER,
+   /* FILL ME */
+ };
+ 
+@@ -422,6 +423,28 @@
+           G_MAXINT, DEFAULT_LATENCY,
+           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+ 
++  /**
++   * tsdemux:ignore-continuity-counter:
++   *
++   * Ignoring discontinuities in the stream continuity counters
++   *
++   * Some streams (HLS) are poorly generated and reset the continuity
++   * counter at fragment boundaries when there is no packet loss. The
++   * only way to handle those streams properly is to ignore the mismatch
++   * by setting this property to TRUE. In general, this property should
++   * not be otherwise used.
++   *
++   * Since: 1.30
++   */
++  g_object_class_install_property (gobject_class,
++      PROP_IGNORE_CONTINUITY_COUNTER,
++      g_param_spec_boolean ("ignore-continuity-counter",
++          "Ignore continuity counter",
++          "Ignore mismatched stream continuity counters in badly constructed streams",
++          FALSE,
++          G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS |
++          GST_PARAM_MUTABLE_PLAYING));
++
+   element_class = GST_ELEMENT_CLASS (klass);
+   gst_element_class_add_pad_template (element_class,
+       gst_static_pad_template_get (&video_template));
+@@ -490,6 +513,8 @@
+ {
+   MpegTSBase *base = (MpegTSBase *) demux;
+ 
++  demux->ignore_continuity_counter = FALSE;
++
+   base->stream_size = sizeof (TSDemuxStream);
+   base->parse_private_sections = TRUE;
+   /* We are not interested in sections (all handled by mpegtsbase) */
+@@ -526,6 +551,12 @@
+     case PROP_LATENCY:
+       demux->latency = g_value_get_int (value);
+       break;
++    case PROP_IGNORE_CONTINUITY_COUNTER:{
++      MpegTSBase *base = (MpegTSBase *) demux;
++      base->packetizer->ignore_continuity_counter =
++          demux->ignore_continuity_counter = g_value_get_boolean (value);
++      break;
++    }
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+   }
+@@ -549,6 +580,9 @@
+       break;
+     case PROP_LATENCY:
+       g_value_set_int (value, demux->latency);
++      break;
++    case PROP_IGNORE_CONTINUITY_COUNTER:
++      g_value_set_boolean (value, demux->ignore_continuity_counter);
+       break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+@@ -3914,7 +3948,8 @@
+       packet->scram_afc_cc & 0x30, cc, packet->payload);
+ 
+   /* Check continuity */
+-  if (stream->continuity_counter != CONTINUITY_UNSET) {
++  if (!demux->ignore_continuity_counter
++      && stream->continuity_counter != CONTINUITY_UNSET) {
+     if (((stream->continuity_counter + 1) % 16) != cc) {
+       if (stream->state != PENDING_PACKET_EMPTY) {
+ #ifndef GST_DISABLE_GST_DEBUG
+--- a/gst/mpegtsdemux/tsdemux.h
++++ b/gst/mpegtsdemux/tsdemux.h
+@@ -71,6 +71,8 @@
+   gboolean have_group_id;
+   guint group_id;
+ 
++  gboolean ignore_continuity_counter;
++
+   /* the following vars must be protected with the OBJECT_LOCK as they can be
+    * accessed from the application thread and the streaming thread */
+   gint requested_program_number; /* Required program number (ignore:-1) */
+--- a/gst/mpegtsdemux/mpegtspacketizer.c
++++ b/gst/mpegtsdemux/mpegtspacketizer.c
+@@ -1041,8 +1041,9 @@
+   if (packet->payload_unit_start_indicator)
+     pointer = *data++;
+ 
+-  if (stream->continuity_counter == CONTINUITY_UNSET ||
+-      (stream->continuity_counter + 1) % 16 != packet_cc) {
++  if (!packetizer->ignore_continuity_counter
++      && (stream->continuity_counter == CONTINUITY_UNSET
++          || (stream->continuity_counter + 1) % 16 != packet_cc)) {
+     if (stream->continuity_counter != CONTINUITY_UNSET) {
+       GST_WARNING ("PID 0x%04x section discontinuity (%d vs %d)", packet->pid,
+           stream->continuity_counter, packet_cc);
+--- a/gst/mpegtsdemux/mpegtspacketizer.h
++++ b/gst/mpegtsdemux/mpegtspacketizer.h
+@@ -264,6 +264,9 @@
+ 
+   /* offset/bitrate calculator */
+   gboolean       calculate_offset;
++
++  /* Ignore continuity counter discontinuities */
++  gboolean       ignore_continuity_counter;
+ 
+   /* Shortcuts for adapter usage */
+   guint8 *map_data;

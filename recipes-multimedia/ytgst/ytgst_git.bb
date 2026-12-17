@@ -10,6 +10,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 
 SRC_URI = "git://github.com/DanielMartensson/YtGst.git;protocol=https;branch=main"
 SRCREV = "dc8e895f6303b31b00b2a0d10f82bfff91941498"
+FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
+# HLS fragments end in zero-payload padding packets; their continuity counter
+# still advances, so tsdemux sees the next fragment's IDR start as a mismatch
+# and drops it. Set the ignore-continuity-counter property added by this
+# layer's GStreamer 1.28.5 backport on the HLS video and audio tsdemux paths.
+SRC_URI += "file://0001-player-ignore-tsdemux-continuity-counter-on-HLS.patch"
 
 PV = "0.1+git${SRCPV}"
 # PKGR: the PR-server counter (PRAUTO) resets to r0.0 whenever the recipe
@@ -93,7 +99,12 @@ PV = "0.1+git${SRCPV}"
 # the Vulkan RHI adaptation. r0.17 carries the fix that starts the pipeline on a
 # worker thread so the player-window compositor keeps running. r0.11 carries the
 # source fixes that used to be applied as a patch.
-PKGR = "r0.49"
+# r0.50 turns on tsdemux ignore-continuity-counter for the HLS chains: the
+# zero-payload padding at the end of each YouTube fragment advances the
+# transport counter without payload, and tsdemux dropped the next fragment's
+# IDR frame as a continuity mismatch (the smeared picture). Carried as a small
+# patch on the pinned upstream source; guarded for GStreamer without it.
+PKGR = "r0.50"
 
 # Qt 6.8 (Quick/Network/Widgets/WaylandCompositor) and GStreamer core + GL
 # library (gstgl); the compositor module is what shows the waylandsink picture

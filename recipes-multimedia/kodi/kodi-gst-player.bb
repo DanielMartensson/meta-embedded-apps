@@ -41,7 +41,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # r0.6 hid the fullscreen button for a film; this round draws it greyed instead,
 # for the reason measured on the seat: the picture's window is already the size
 # of the whole output, so a press of that button changed nothing at all.
-PKGR = "r0.8"
+# r0.9 turns on tsdemux ignore-continuity-counter for the HLS chain: the
+# zero-payload padding at the end of each YouTube fragment advances the
+# transport counter without payload, and tsdemux dropped the next fragment's
+# IDR frame as a continuity mismatch (the smeared picture). The layer's
+# GStreamer 1.28.5 backport adds the property; guarded for GStreamer without it.
+PKGR = "r0.9"
 
 SECTION = "graphics"
 
