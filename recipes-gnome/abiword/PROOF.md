@@ -67,7 +67,7 @@ Round 2, a document written so the widths are known before the fact: three lines
 | --- | --- |
 | `one` | y 339..345, 21 px wide, 56 ink px, 3 glyph runs |
 | `alpha beta gamma delta epsilon` | y 351..360, 176 px wide, 332 ink px, 17 runs |
-|  | y 367..376, 203 px wide, 421 ink px, 27 runs, no gap wider than 4 px |
+| `a long sample string` | y 367..376, 203 px wide, 421 ink px, 27 runs, no gap wider than 4 px |
 
 The window is in a different place in the two rounds, the ink moved with it, the
 chrome kept its shape (the same 699 px rule, the same 473 px and 766 px bars above
@@ -149,7 +149,7 @@ kept, styling kept in the file, and the styling flattened for the text export on
 Same seat, same method (`weston-screenshooter`, counts read with PIL, never by
 eye), one window per document.
 
-Document `style.abw`, window `'style.abw' of abiword` (PID ) at (686, 304)
+Document `style.abw`, window `'style.abw' of abiword` (the process) at (686, 304)
 -> (1538, 993), opaque (712, 327) -> (1512, 964). In this round the page sits
 right of a 279 px dark panel inside the window, so the visible page area starts at
 x 991 and its right edge falls outside the opaque rect - a 521 px-wide page where
@@ -178,9 +178,9 @@ in three paragraphs; its window sat at (9, 151) -> (861, 840) and the three line
 came out at y 467..473, 482..488 and 498..504, each 7 rows tall, each starting at
 x 178:
 
-    plain w=41 ink=102 2.49 px/col columns: ...
-    italic w=40 ink=104 2.60 px/col columns: ...
-    bold w=46 ink=181 3.93 px/col columns: ...
+    plain    w=41  ink=102  2.49 px/col   columns: 7.1M 7.1M ...
+    italic   w=40  ink=104  2.60 px/col   columns: 7.2M 7.2M ...
+    bold     w=46  ink=181  3.93 px/col   columns: 7.7M 2.8M ...
 
 At heading size - `slant-big.abw`, two `<h1>OOOOOO</h1>` lines, 14 rows tall,
 window at (128, 120) -> (980, 809) - the slant question becomes measurable and
@@ -222,7 +222,7 @@ the build left open: what the word processor does with a document, and what
       --setenv=WAYLAND_DISPLAY=wayland-1 --setenv=XDG_CACHE_HOME=/tmp/abw-cache \
       /usr/bin/abiword /tmp/seat-proof.abw
 
-pid, state S, one fd on `memfd:wayland` - GTK's Wayland backend, no X11.
+the process, state S, one fd on `memfd:wayland` - GTK's Wayland backend, no X11.
 Stopped by systemd it had consumed 2.23 s CPU. The compositor picture is
 1920x1080, the document's page is the widest unbroken white run, exactly
 **800 px** wide (the Letter page at 72 dpi at AbiWord's zoom), and it holds

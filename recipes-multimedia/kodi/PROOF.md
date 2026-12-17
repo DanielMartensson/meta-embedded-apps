@@ -140,7 +140,7 @@ script on a JVM, and asks for that JVM itself:
 
     find_package(Java COMPONENTS Runtime REQUIRED)
     find_package(SWIG REQUIRED)
-... COMMAND ${Java_JAVA_EXECUTABLE} ... groovy.ui.GroovyMain Generator.groovy ...
+    ... COMMAND ${Java_JAVA_EXECUTABLE} ... groovy.ui.GroovyMain Generator.groovy ...
 
 The probe dies there:
 
@@ -260,7 +260,7 @@ is the external-player rule that carries it. Asked to play
 `plugin://plugin.video.youtube/play/?video_id=aqz-KE-bpKQ`, Kodi resolved the
 item itself and exec'd the panel app with what the plugin returned:
 
-    OpenFile: https://manifest.googlevideo.com/api/manifest/hls_variant/expire//...
+    OpenFile: https://manifest.googlevideo.com/api/manifest/hls_variant/expire/<a unix time>/...
     Process: File   : https://manifest.googlevideo.com/api/manifest/hls_variant/...
     ExecuteAppLinux: "/usr/bin/kodi-gst-player" "https://manifest.googlevideo.com/api/manifest/hls_variant/..."
 
@@ -315,7 +315,7 @@ over the running one and used by the next play, logged
     resolved 312 m3u8_native 1080p 60 fps
 
 and held **52.0-60.0 fps** after that: six consecutive 2 s windows of 116, 124, 134, 131, 135 and 114 frames,
-58.0, 55.1, 59.6, 58.2, 60.0 and 57.0 fps. Still one `/dev/video5` descriptor, still `ppid=kodi.bin`,
+58.0, 55.1, 59.6, 58.2, 60.0 and 57.0 fps. Still one `/dev/video5` descriptor, still `ppid=kodi.bin` (151.6k),
 and fd 61 pointing at `/memfd:pulseaudio` - the sound server client that the audio pad writes into. The
 compositor's screenshot over this run was 1920x1080, 2.6 MB, mean RGB [137.9, 146.3, 111.1], 0.0% near-black,
 12.9% near-white, 12 230 distinct colours in a 160x90 sample and 35 175 strong horizontal edges across a
@@ -358,7 +358,7 @@ and pushes them into an `appsrc` in TIME format. In time format qtdemux ignores
 a fragment's tfdt - SVT 1's is the live stream's absolute media time, about 54
 days - and stamps the samples with the running time pushed from `#EXTINF`. The
 fragment's own tfdt is rebased to the first fragment before it is pushed;
-without that the pipeline reported `length of the film: ms` and the
+without that the pipeline reported `length of the film: 54 days` and the
 sink got no frame (0.0 fps, measured). The two chains:
 
     video: appsrc ! qtdemux ! queue ! h264parse ! v4l2slh264dec ! waylandsink
@@ -368,13 +368,13 @@ sink got no frame (0.0 fps, measured). The two chains:
 The first media segment of each rendition is held until both are ready
 (`CmafStartGate`): the audio segments are much smaller, and before the gate the
 sound timeline sat 211 ms ahead of the picture's at the sink probes. With the
-gate the two first segments are pushed 5 ms apart (sound ms,
+gate the two first segments are pushed 5 ms apart (sound,
 picture ...646 ms). The sound branch's own latency still puts its first decoded
 buffer at the probe 582 ms after the push, against the video's 56 ms; both
 sinks sit in one pipeline and share its base time, and the two media clocks
 below are the same.
 
-Measured on 2026-12-06, player pid, over 9.5 min:
+Measured on 2026-12-06, player the process, over 9.5 min:
 
 - `playlist cmaf-video-avc-1920x1080p50-6000.m3u8 is CMAF, 1080p chosen, fed
   to qtdemux`; `sound rendition cmaf-audio-aac-sv-2ch-130.m3u8 is fed the same

@@ -23,7 +23,7 @@ ssh root@192.168.1.33 'dpkg -i /tmp/litecord_1.4.0-r0.02_arm64.deb'
 ```
 
 The host cannot reach the seat, so the deb goes host → here → seat, one hop at
-a time. `df -h /` on the seat reads 839 M free before the install; the installed
+a time. `df -h /` on the seat reads 840 MB free before the install; the installed
 binary is 61 MB.
 
 The recipe builds from a pinned tag and fetches its crates once, in
