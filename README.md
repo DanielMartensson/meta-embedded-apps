@@ -10,12 +10,12 @@ meant to be read from.
 ## What is in this branch
 
 | Application | Repository | What it does |
-| --- | --- | --- |
-| [Litecord](https://github.com/Ak4ai/Litecord) | Lightweight discord client |  |
-| [NanoBrowser](https://github.com/DanielMartensson/NanoBrowser) | Minimal QML browser with QtWebEngine |  |
+| --- | --- | --- | --- | --- |
+| [Litecord](https://github.com/Ak4ai/Litecord) | Lightweight discord client |
+| [NanoBrowser](https://github.com/DanielMartensson/NanoBrowser) | Minimal QML browser with QtWebEngine |
 | [AbiWord](https://gitlab.gnome.org/World/AbiWord), pinned to the `release-3.0.8` tag | installed | GTK+3 word processor: a document read and written through libgsf and wv, `--to=` conversion, `--geometry`, printing; its window, its page and the ink of the document's own text lines are measured on the panel |
-| [YtGst](https://github.com/DanielMartensson/YtGst) | YouTube client on GStreamer + yt-dlp with V4L2 hardware decode |  |
-| [Kodi](https://github.com/xbmc/xbmc) | Media centre and IPTV player |  |
+| [YtGst](https://github.com/DanielMartensson/YtGst) | YouTube client on GStreamer + yt-dlp with V4L2 hardware decode |
+| [Kodi](https://github.com/xbmc/xbmc) | Media centre and IPTV player |
 
 ## Dependencies
 

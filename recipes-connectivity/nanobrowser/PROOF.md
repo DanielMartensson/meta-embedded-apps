@@ -90,10 +90,10 @@ before the page is fetched. Measured on the seat, three runs in a row:
 * `NANOBROWSER_CHROMIUM_GPU=off`: the page arrives and the window is on the
   panel:
   ```
-  qml: NanoBrowser[timing]: qml ready at 1105 ms
-  qml: NanoBrowser[timing]: first frame at 1451 ms
-  qml: NanoBrowser[timing]: load started: https://example.com/ at 1453 ms
-  qml: NanoBrowser[timing]: load finished: https://example.com/ at 2042 ms
+  qml: NanoBrowser[timing]: qml ready at 1 s
+  qml: NanoBrowser[timing]: first frame at 1 s
+  qml: NanoBrowser[timing]: load started: https://example.com/ at 1 s
+  qml: NanoBrowser[timing]: load finished: https://example.com/ at 2 s
   qml: NanoBrowser[timing]: page ttfb 620 ms, dom 877 ms, load 878 ms, 0 B in 1 resources
   qml: NanoBrowser[timing]: page 49.2 fps over 3.0 s while scrolling
   ```
