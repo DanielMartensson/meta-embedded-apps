@@ -49,6 +49,21 @@ static QString g_graphicsReason = {};
 #define YTGST_DEFAULT_RENDERER "auto"
 #endif
 
+static bool looksLikeYouTubeAddress(const QString &address)
+{
+    const QString decoded = QUrl::fromPercentEncoding(address.toUtf8());
+    static const QRegularExpression watch(
+        QStringLiteral("(?:watch\?v=|youtu\.be/|/(?:shorts|live|embed)/)"
+                       "([A-Za-z0-9_-]{11})"));
+    if (watch.match(decoded).hasMatch())
+        return true;
+
+    const QUrl url(address);
+    const QString host = url.host();
+    return host.contains("youtube", Qt::CaseInsensitive) ||
+           host.contains("googlevideo", Qt::CaseInsensitive);
+}
+
 static QByteArray rendererFromEnv()
 {
     return qgetenv("YTGST_RENDERER").toLower();
@@ -518,6 +533,16 @@ int main(int argc, char *argv[])
     if (playFilePath.startsWith(QLatin1String("file://")))
         playFilePath = QUrl(playFilePath).toLocalFile();
 
+    // main tells the panel which of its three faces this address has. isMovie
+    // is a film already on disk; isYouTube is the address the YouTube plugin
+    // resolved; isIptv is the address IPTV Simple resolved for a live channel.
+    const QUrl requestUrl(playFilePath);
+    const bool requestIsHttp = requestUrl.scheme() == QLatin1String("http") ||
+                               requestUrl.scheme() == QLatin1String("https");
+    const bool requestIsMovie = !playFilePath.isEmpty() && !requestIsHttp;
+    const bool requestIsYouTube = looksLikeYouTubeAddress(playFilePath);
+    const bool requestIsIptv = requestIsHttp && !requestIsYouTube;
+
     qint64 parentPid = 0;
     const int parentIndex = args.indexOf(QStringLiteral("--parent-pid"));
     if (parentIndex >= 0 && parentIndex + 1 < args.size())
@@ -560,6 +585,9 @@ int main(int argc, char *argv[])
         // standalone is set - see PlayerWindow.qml.
         root->setProperty("standalone", true);
         root->setProperty("filePath", playFilePath);
+        root->setProperty("isMovie", requestIsMovie);
+        root->setProperty("isYouTube", requestIsYouTube);
+        root->setProperty("isIptv", requestIsIptv);
         root->setProperty("videoTitle", playTitle);
         // Kodi shows a film on the whole panel: the picture's window opens
         // fullscreen, where it draws no title bar of its own, and the panel
