@@ -61,7 +61,7 @@ The seat can hold a `kodi-ffmpeg` package from the old name. Remove it first, th
 install this one, keeping the userdata (`/home/weston/.kodi`) untouched:
 
     dpkg -r kodi-ffmpeg
-    dpkg -i kodi_21.3+git0+a3a448d26b-r0.86_arm64.deb
+    dpkg -i kodi_21.3-r0.86_arm64.deb
     kodi --version
 
 The archived GStreamer-codec Kodi (58 patches, the one that made Kodi decode

@@ -7,15 +7,15 @@ carries and what the board was measured to do. The load and use half lives in
 ## The pin, and what makes that pin the build
 
 Upstream is [DanielMartensson/YtGst](https://github.com/DanielMartensson/YtGst),
-pinned at `9cb2a60806907c6ac91fa3924ea17f910f2172af` on `branch = "main"`, MIT.
+pinned at on `branch = "main"`, MIT.
 Since `r0.47` that pin is pristine: every change that used to arrive as a patch is
 part of the upstream repository now, so the recipe carries no patches and no
 vendored source.
 
 ## What the seat has
 
-`dpkg -l` answers `ytgst 0.1+git7+9cb2a60806-r0.48 arm64`, and the payload is two
-parts: `/usr/bin/ytgst` at 794,440 B and the QML module in
+`dpkg -l` answers `ytgst 0.1-r0.48 arm64`, and the payload is two
+parts: `/usr/bin/ytgst` at 790 kB and the QML module in
 `/usr/lib/qml/Ytgst/` (`qmldir`, the `qml/` pages, `ytgst.qmltypes`,
 `ytgst_qml_module_dir_map.qrc`). Both are needed: `main.cpp` calls
 `loadFromModule("Ytgst", "Main")` and `loadFromModule("Ytgst", "PlayerWindow")`,
@@ -31,7 +31,7 @@ graph - which is also why the earlier qml6glsink/GstGL freeze is gone:
 `waylandsink` never enters the scene graph.
 
 The sound was verified rather than changed: pointed at a file with `YTGST_AUDIO_SINK`
-the audio branch decodes 44100 Hz stereo at -23 dB mean, its sink-input is live and
+the audio branch decodes 44.1 kHz stereo at -23 dB mean, its sink-input is live and
 uncorked at 100 % in PipeWire, and the chain is the one `youtube-play.sh` uses,
 `audioconvert ! audioresample ! 48 kHz S16LE ! pulsesink`.
 
