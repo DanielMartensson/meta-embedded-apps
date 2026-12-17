@@ -37,6 +37,59 @@ Window {
     property string filePath: ""
     readonly property bool isLocal: filePath.length > 0
 
+    // What Kodi handed over, named for the thing a viewer would call it. main
+    // sets these once after reading its address: isMovie is the film already on
+    // the disk, isYouTube is the address the YouTube plugin resolved, and
+    // isIptv is the address IPTV Simple resolved for a live channel.
+    property bool isMovie: false
+    property bool isYouTube: false
+    property bool isIptv: false
+
+    // Button settings for each kind of item. A true setting keeps the control
+    // in its place in the row, draws it at 0.4 opacity, and switches off its
+    // MouseArea. A false setting leaves it working.
+    property bool movieResolutionDisabled: true
+    property bool movieFullscreenDisabled: true
+    property bool movieDownloadDisabled: true
+    property bool movieSpeedDisabled: false
+    property bool movieSubtitlesDisabled: false
+
+    property bool youtubeResolutionDisabled: false
+    property bool youtubeFullscreenDisabled: false
+    property bool youtubeDownloadDisabled: false
+    property bool youtubeSpeedDisabled: false
+    property bool youtubeSubtitlesDisabled: false
+
+    property bool iptvResolutionDisabled: false
+    property bool iptvFullscreenDisabled: false
+    property bool iptvDownloadDisabled: false
+    property bool iptvSpeedDisabled: true
+    property bool iptvSubtitlesDisabledWhenNoTracks: true
+
+    function speedControlsDisabled() {
+        return (playerWindow.isIptv && playerWindow.iptvSpeedDisabled) ||
+               (playerWindow.isMovie && playerWindow.movieSpeedDisabled) ||
+               (playerWindow.isYouTube && playerWindow.youtubeSpeedDisabled);
+    }
+
+    function subtitleControlsDisabled() {
+        // YouTube has subtitles here, so that control stays available. For
+        // IPTV, the button is a real control when the stream offers subtitle
+        // tracks and a disabled control when it offers none.
+        if (playerWindow.isYouTube)
+            return false;
+        if (playerWindow.isMovie)
+            return playerWindow.movieSubtitlesDisabled;
+        if (playerWindow.isIptv)
+            return playerWindow.iptvSubtitlesDisabledWhenNoTracks &&
+                   player.subtitleTracks.length === 0;
+        return false;
+    }
+
+    function controlDisabled(modeActive, modeDisabled) {
+        return modeActive && modeDisabled;
+    }
+
     // Kodi shows a film on the whole panel, so the picture's window opens
     // fullscreen - where it draws no title bar of its own - and the panel
     // rides on top of it.
@@ -507,9 +560,13 @@ Window {
         }
     }
 
-    // Speed (0.25x-2x)
+    // Speed (0.25x-2x). The YouTube path keeps this control. The IPTV path
+    // keeps it in the row but disabled, like fullscreen and download are for a
+    // film already on the disk: the strip says the control is there, and a
+    // press does nothing.
     Rectangle {
         id: speedButton
+        opacity: speedControlsDisabled() ? 0.4 : 1.0
         width: 52
         height: 40
         radius: 20
@@ -533,6 +590,7 @@ Window {
         MouseArea {
             id: speedButtonMouse
             anchors.fill: parent
+            enabled: !speedControlsDisabled()
             cursorShape: Qt.PointingHandCursor
             onClicked: speedMenu.open()
         }
@@ -560,7 +618,7 @@ Window {
         // in the row and is drawn the way a disabled control looks - grey and see-
         // through, and a press does nothing - because taking it out of the row left a
         // hole the user read as a mistake between the buttons that still work.
-        opacity: playerWindow.isLocal ? 0.4 : 1.0
+        opacity: controlDisabled(playerWindow.isMovie, playerWindow.movieResolutionDisabled) ? 0.4 : 1.0
         width: Math.max(52, resolutionText.implicitWidth + 22)
         height: 40
         radius: 20
@@ -585,7 +643,7 @@ Window {
         MouseArea {
             id: resolutionButtonMouse
             anchors.fill: parent
-            enabled: !playerWindow.isLocal
+            enabled: !controlDisabled(playerWindow.isMovie, playerWindow.movieResolutionDisabled)
             cursorShape: Qt.PointingHandCursor
             onClicked: resolutionMenu.open()
         }
@@ -617,9 +675,12 @@ Window {
             ? player.resolutions[0] : 0
     }
 
-    // Subtitle (CC) - shown only if the video has tracks
+    // Subtitle (CC). YouTube keeps this control. IPTV keeps the control only
+    // when the channel actually hands the player subtitle tracks; if there are
+    // none, the button remains in the row but is greyed and deaf.
     Rectangle {
         id: subtitleButton
+        opacity: subtitleControlsDisabled() ? 0.4 : 1.0
         width: 46
         height: 40
         radius: 20
@@ -643,6 +704,7 @@ Window {
         MouseArea {
             id: subtitleButtonMouse
             anchors.fill: parent
+            enabled: !subtitleControlsDisabled()
             cursorShape: Qt.PointingHandCursor
             onClicked: subtitleMenu.open()
         }
@@ -681,7 +743,7 @@ Window {
         // drawn the way a disabled control looks - grey and see-through, and a press
         // does nothing - because leaving it out left a hole between the buttons that
         // still work, and that hole read as a mistake.
-        opacity: playerWindow.isLocal ? 0.4 : 1.0
+        opacity: controlDisabled(playerWindow.isMovie, playerWindow.movieFullscreenDisabled) ? 0.4 : 1.0
         width: 40
         height: 40
         radius: 20
@@ -730,7 +792,7 @@ Window {
         MouseArea {
             id: fullscreenButtonMouse
             anchors.fill: parent
-            enabled: !playerWindow.isLocal
+            enabled: !controlDisabled(playerWindow.isMovie, playerWindow.movieFullscreenDisabled)
             cursorShape: Qt.PointingHandCursor
             onClicked: player.toggleFullscreen()
         }
@@ -741,7 +803,7 @@ Window {
         id: downloadButton
         // The film is already here, so there is nothing to download. Drawn greyed
         // and unclickable rather than left out, so the row stays continuous.
-        opacity: playerWindow.isLocal ? 0.4 : 1.0
+        opacity: controlDisabled(playerWindow.isMovie, playerWindow.movieDownloadDisabled) ? 0.4 : 1.0
         width: 40
         height: 40
         radius: 20
@@ -785,7 +847,7 @@ Window {
         MouseArea {
             id: downloadButtonMouse
             anchors.fill: parent
-            enabled: !playerWindow.isLocal
+            enabled: !controlDisabled(playerWindow.isMovie, playerWindow.movieDownloadDisabled)
             cursorShape: Qt.PointingHandCursor
             onClicked: player.download()
         }

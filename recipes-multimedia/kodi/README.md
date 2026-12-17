@@ -69,3 +69,24 @@ films itself) is not built by this layer any more: it lives at
 `~/scratch/archive-kodi-gstreamer-r088/kodi` and in git history.
 
 Numbers for the bar and for who decodes what live in `PROOF.md` beside this file.
+## The IPTV client, and what the control panel knows
+
+`kodi-addons-iptvsimple.bb` builds Kodi's IPTV Simple client. It is built from
+source here because Kodi's binary add-on mirrors carry no Linux build this seat
+can install. The recipe patches out the three inputstream imports the upstream
+add-on asks for and this collection does not carry, which lets the client load
+against Kodi's own built-in HLS handling.
+
+The repository carries the mechanism, not a channel list. The seat's generated
+playlist lives under `/gamedata/iptv` on its card, and the small userdata file
+that names that playlist is written by `meta-watermelon-wine`'s rootfs post-
+process. A later seat can get the same wiring without inheriting somebody
+else's channel addresses.
+
+The panel app, `kodi-gst-player`, now names three faces of what Kodi can hand
+it: `isMovie`, `isYouTube`, and `isIptv`. The buttons that belong to the
+search-player face - speed and CC - stay available for YouTube. For IPTV, speed
+stays in the strip but is drawn as a disabled control, and CC becomes a real
+control only when the channel actually offers subtitle tracks. A disabled
+control is not hidden: it keeps its place in the row, fades to 0.4 opacity,
+and its mouse area is switched off.

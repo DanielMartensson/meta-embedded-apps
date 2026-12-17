@@ -502,3 +502,30 @@ decoder name appears in `/usr/bin/kodi-gst-player` and not in `kodi.bin` at all.
 The tree is kept on the build host at `~/scratch/archive-ffmpeg-request-layer`,
 and the GStreamer-codec Kodi that round rode lives beside it at
 `~/scratch/archive-kodi-gstreamer-r088/kodi`.
+## The IPTV round, at the level of the package and the process
+
+`kodi-addons-iptvsimple` builds against the Kodi headers from this layer and
+installs the add-on payload under Kodi's own add-on directories. The package
+also depends on `libpugixml1`, which the add-on loads at run time.
+
+The seat carried the add-on, and Kodi's own add-on log showed the PVR client
+loaded its instance and channel groups. A live channel opened through Kodi's
+JSON-RPC then made `CPlayerSelectionRule::GetPlayers` add `KodiGstPlayer` for
+the `live video streams` rule, and the same Kodi log carried:
+
+    ExternalPlayer Filename: /usr/bin/kodi-gst-player
+    Process: Player : /usr/bin/kodi-gst-player
+
+`ps` on the seat showed a separate `kodi-gst-player` process beside
+`kodi.bin` while the live channel played, so the live channel did not fall
+back to Kodi's own FFmpeg player.
+
+`kodi-gst-player` moved to `r0.10` for the panel's mode answer. The built
+package on the build host was:
+
+    kodi-gst-player_1.0-r0.10_arm64.deb
+
+The installed QML has three mode properties, `isMovie`, `isYouTube`, and
+`isIptv`. The speed control is greyed and deaf for `isIptv`. The CC control
+stays available for `isYouTube`, and for `isIptv` it becomes grey and deaf
+only when the player has no subtitle tracks to offer.
