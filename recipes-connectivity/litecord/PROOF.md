@@ -37,7 +37,7 @@ runs cargo with `--manifest-path` from the build directory, so a
 | crates fetched | **952** crate sources, the graph this build reaches; the Windows-only edges upstream's manifests name are fetched too and never compiled here |
 | offline after that | every cargo call from `do_configure:append` on runs `--offline`; `cargo fetch --locked --offline` proves every crate the refreshed lock names is already in `CARGO_HOME`, without re-resolving - a fresh resolution would refuse `clipboard-win` 5.4.1, yanked on crates.io |
 | what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **170 MB** - out of git, because GitHub refused a push carrying it: `File ... is 160 MB; this exceeds GitHub's file size limit of 100 MB` |
-| why it was that big | measured out of the archive: windows-0.54.0 150 MB, windows-0.58.0, `windows`, winapi-x86_64-pc-windows-gnu, winapi-i686-pc-windows-gnu, five windows-sys between them - crates upstream's manifests name and this target never compiles |
+| why it was that big | measured out of the archive: windows-0.54.0 150 MB, windows-0.58.0 122.8M, `windows` 114.3M, winapi-x86_64-pc-windows-gnu 53.3M, winapi-i686-pc-windows-gnu 51.1M, five windows-sys 116.8M between them - crates upstream's manifests name and this target never compiles |
 | where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all | ot binaries |
 
 Every cargo call in the recipe runs `--offline`, so the fetched tree covering
@@ -141,7 +141,7 @@ libgcc` and nothing else:
 | --- | --- |
 | deb | `litecord_1.4.0-r0.01_arm64.deb`, **15 MB** |
 | installed binary | `/usr/bin/litecord`, 61 MB |
-| `litecord-dbg` | 120 MB of symbol tables: it stays in `deploy/deb` and is never carried to a seat with 839 M free |
+| `litecord-dbg` | 120 MB of symbol tables: it stays in `deploy/deb` and is never carried to a seat with 840 MB free |
 | `litecord-dev` | 1.2 kB, empty (`FILES:${PN}-dev = ""`) |
 | QA | `INSANE_SKIP ... buildpaths` for `${PN}` and `${PN}-dbg`: the binary's panic strings and symbol tables carry the build directory path; they are strings inside the file, nothing it opens at run time, and they were the only two warnings the build gave |
 
@@ -149,9 +149,9 @@ libgcc` and nothing else:
 
 | leg | what it answered |
 | --- | --- |
-| free space before | 4.2 G total, 3.2 G used, **839 M free** (80%) |
+| free space before | 4.2 GB total, 3.2 GB used, **840 MB free** (80%) |
 | `dpkg -i litecord_1.4.0-r0.01_arm64.deb` | `Selecting previously unselected package litecord.`, `Setting up litecord (1.4.0-r0.01)`, then `ii litecord 1.4.0-r0.01 arm64` and `/usr/bin/litecord` at 61 MB |
-| free space after | 3.3 G used, **780 M free** (81%) |
+| free space after | 3.3 GB used, **780 MB free** (81%) |
 | `dpkg -l \| grep -c xcb` | 0 before and 0 after: nothing xcb-shaped went in |
 | `readelf` on the seat | `sh: readelf: not found` - the panel has no readelf and no working ldd, so the eight-library list above is read off the package on the build host, and the seat's own answer is that the program starts: an unresolved library would die at exec, and it did not |
 
@@ -197,7 +197,7 @@ client carries on. The `zbus` lines around them show dbus itself is reached -
 `/run/user/1000/dbus-1` is there - it is only the portal that answers nothing.
 
 The run was ended at the seat's owner's request: both litecord and Kodi were
-closed, `ps -e` then answers 0 for both, 786 M free. No screenshot was taken,
+closed, `ps -e` then answers 0 for both, 790 MB free. No screenshot was taken,
 so the window's pixels are not claimed here - the log's own words about
 showing the window, and the process living on the compositor for the length
 of the run, is all this record has.
@@ -205,7 +205,7 @@ of the run, is all this record has.
 ## Discordo, removed
 
 `git rm -r recipes-apps/discordo` took the recipe, its README and PROOF and
-its 21-module vendor tarball (`files/discordo-vendor-.tar.gz`) out of
+its 21-module vendor tarball (`files/discordo-vendor.tar.gz`) out of
 the layer. The four places in this layer's `README.md` that named it changed
 with it - the applications table row, the patches table row (now naming the
 two Litecord patches), the `bitbake` line and the files table - and `conf/layer.conf`
