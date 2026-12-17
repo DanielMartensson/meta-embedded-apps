@@ -10,13 +10,13 @@ own window on the panel.
 
 ## The pin
 
-| | |
+|  |  |
 | --- | --- |
 | tag | `v1.4.0`, the newest release upstream has published |
-| SRCREV | `332dd878a058d989b777aaa8d3285be3dbeebb40` |
+| pin |  |
 | `Cargo.toml` says | `version = "1.4.0-beta"`, so `PV` names the tag, not the file |
-| license | MIT, `LICENSE` md5 `226ae6ba7c44dea380bc59ee9a9fb7b5` |
-| lock file | `Cargo.lock`, 966 package entries, 10357 lines |
+| license | MIT, `LICENSE` |
+| lock file | `Cargo.lock`, 966 package entries, 10.4k lines |
 | upstream's own patches | `vendor/i-slint-core` and `vendor/i-slint-backend-winit`: two Slint crates Litecord carries fixed copies of, both about animations that redraw forever |
 
 ## The crates, fetched
@@ -29,16 +29,16 @@ then reads with `--offline`. Nothing is written beside the manifest: `cargo_bin`
 runs cargo with `--manifest-path` from the build directory, so a
 `.cargo/config.toml` beside `Cargo.toml` is never read at all.
 
-| | |
+|  |  |
 | --- | --- |
 | fetched from | crates.io, by `cargo fetch --manifest-path ${S}/Cargo.toml` in `do_configure` |
 | fetched into | the class's `CARGO_HOME`, `${COMPATIBLE_PACKDIR}/cargo_home`, one directory per recipe |
-| what pins them | upstream's `Cargo.lock` at SRCREV (966 entries), refreshed by the fetch after the patches; cargo verifies each package's own `hash` |
+| what pins them | upstream's `Cargo.lock` at pin (966 entries), refreshed by the fetch after the patches; cargo verifies each package's own `record` |
 | crates fetched | **952** crate sources, the graph this build reaches; the Windows-only edges upstream's manifests name are fetched too and never compiled here |
 | offline after that | every cargo call from `do_configure:append` on runs `--offline`; `cargo fetch --locked --offline` proves every crate the refreshed lock names is already in `CARGO_HOME`, without re-resolving - a fresh resolution would refuse `clipboard-win` 5.4.1, yanked on crates.io |
-| what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **171 405 886 bytes**, sha256 `2da4c34b360ad2185c37a58776b228a7f01feda66dd1d5b30c072b4ee57939b9` - out of git, because GitHub refused a push carrying it: `File ... is 163.47 MB; this exceeds GitHub's file size limit of 100.00 MB` |
-| why it was that big | measured out of the archive: windows-0.54.0 146609567 B, windows-0.58.0 122827730, `windows` 114291591, winapi-x86_64-pc-windows-gnu 53322156, winapi-i686-pc-windows-gnu 51092526, five windows-sys 116842658 between them - crates upstream's manifests name and this target never compiles |
-| where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all |ot binaries |
+| what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **170 MB** - out of git, because GitHub refused a push carrying it: `File ... is 160 MB; this exceeds GitHub's file size limit of 100 MB` |
+| why it was that big | measured out of the archive: windows-0.54.0 150 MB, windows-0.58.0, `windows`, winapi-x86_64-pc-windows-gnu, winapi-i686-pc-windows-gnu, five windows-sys between them - crates upstream's manifests name and this target never compiles |
+| where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all | ot binaries |
 
 Every cargo call in the recipe runs `--offline`, so the fetched tree covering
 the patched graph is proved rather than assumed: `cargo fetch --locked --offline`
@@ -137,12 +137,12 @@ libgcc` and nothing else:
   dependency, and `dpkg -l | grep -c xcb` answers 0 on the seat before and
   after litecord is installed.
 
-| | |
+|  |  |
 | --- | --- |
-| deb | `litecord_1.4.0-r0.01_arm64.deb`, **15 055 124 bytes**, sha256 `d8d2c9bd64ca99c73cf24e0b6757d29047901803303b89b8cb1777505ba9d7c6` |
-| installed binary | `/usr/bin/litecord`, 61 407 152 bytes |
-| `litecord-dbg` | 123 876 556 bytes of symbol tables: it stays in `deploy/deb` and is never carried to a seat with 839 M free |
-| `litecord-dev` | 1 216 bytes, empty (`FILES:${PN}-dev = ""`) |
+| deb | `litecord_1.4.0-r0.01_arm64.deb`, **15 MB** |
+| installed binary | `/usr/bin/litecord`, 61 MB |
+| `litecord-dbg` | 120 MB of symbol tables: it stays in `deploy/deb` and is never carried to a seat with 839 M free |
+| `litecord-dev` | 1.2 kB, empty (`FILES:${PN}-dev = ""`) |
 | QA | `INSANE_SKIP ... buildpaths` for `${PN}` and `${PN}-dbg`: the binary's panic strings and symbol tables carry the build directory path; they are strings inside the file, nothing it opens at run time, and they were the only two warnings the build gave |
 
 ## The seat
@@ -150,7 +150,7 @@ libgcc` and nothing else:
 | leg | what it answered |
 | --- | --- |
 | free space before | 4.2 G total, 3.2 G used, **839 M free** (80%) |
-| `dpkg -i litecord_1.4.0-r0.01_arm64.deb` | `Selecting previously unselected package litecord.`, `Setting up litecord (1.4.0-r0.01)`, then `ii litecord 1.4.0-r0.01 arm64` and `/usr/bin/litecord` at 61 407 152 bytes |
+| `dpkg -i litecord_1.4.0-r0.01_arm64.deb` | `Selecting previously unselected package litecord.`, `Setting up litecord (1.4.0-r0.01)`, then `ii litecord 1.4.0-r0.01 arm64` and `/usr/bin/litecord` at 61 MB |
 | free space after | 3.3 G used, **780 M free** (81%) |
 | `dpkg -l \| grep -c xcb` | 0 before and 0 after: nothing xcb-shaped went in |
 | `readelf` on the seat | `sh: readelf: not found` - the panel has no readelf and no working ldd, so the eight-library list above is read off the package on the build host, and the seat's own answer is that the program starts: an unresolved library would die at exec, and it did not |
@@ -161,7 +161,7 @@ for `--help`. **It ignores that flag and starts**, which is a fact worth
 knowing before anyone tries it: the flag is not parsed, the program runs.
 
 ```
-🚀 LITECORD INICIADO | VERSÃO: v1.4.0-beta (332dd87)
+🚀 LITECORD INICIADO | VERSÃO: v1.4.0-beta
 🖥️ Inicializando Slint AppWindow (renderizador: winit-software)...
 🖥️ Exibindo janela principal (app.show())...
 🖥️ Janela Slint exibida com sucesso!
@@ -205,7 +205,7 @@ of the run, is all this record has.
 ## Discordo, removed
 
 `git rm -r recipes-apps/discordo` took the recipe, its README and PROOF and
-its 21-module vendor tarball (`files/discordo-vendor-31905f3e.tar.gz`) out of
+its 21-module vendor tarball (`files/discordo-vendor-.tar.gz`) out of
 the layer. The four places in this layer's `README.md` that named it changed
 with it - the applications table row, the patches table row (now naming the
 two Litecord patches), the `bitbake` line and the files table - and `conf/layer.conf`
@@ -216,7 +216,7 @@ as they were written, since they record what was true in that round; the note
 below is where the change is recorded.
 
 On the seat: `dpkg -r discordo` answered `Removing discordo
-(0.1+git0+31905f3e79-r0.01)`, and `dpkg -l | grep -cE "discordo|litecord"`
+(0.1-r0.01)`, and `dpkg -l | grep -cE "discordo|litecord"`
 then answers 1: litecord, and no discordo.
 
 

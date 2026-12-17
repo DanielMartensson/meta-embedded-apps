@@ -7,15 +7,15 @@ half lives in [README.md](README.md).
 ## The pin, and what makes that pin the build
 
 Upstream is [DanielMartensson/NanoBrowser](https://github.com/DanielMartensson/NanoBrowser),
-pinned at `b5e01869c10140799085a20d2c18cadb37c3f977` on `branch = "main"`, MIT.
+pinned at on `branch = "main"`, MIT.
 QtWebEngine on `aarch64` is built with the Clang toolchain, which is why
 `meta-clang` has to be on `BBLAYERS` next to `meta-qt6` before this recipe will
 configure at all.
 
 ## What the seat has
 
-`dpkg -l` answers `nanobrowser 0.1+git21+b5e01869c1-r0.32 arm64`, and the payload
-is one executable, `/usr/bin/nanobrowser` at 265,944 B: the QML module is compiled
+`dpkg -l` answers `nanobrowser 0.1-r0.32 arm64`, and the payload
+is one executable, `/usr/bin/nanobrowser` at 270 kB: the QML module is compiled
 into it by `qt_add_qml_module`, so there is no data directory beside it and nothing
 to keep.
 
@@ -94,7 +94,7 @@ before the page is fetched. Measured on the seat, three runs in a row:
   qml: NanoBrowser[timing]: first frame at 1451 ms
   qml: NanoBrowser[timing]: load started: https://example.com/ at 1453 ms
   qml: NanoBrowser[timing]: load finished: https://example.com/ at 2042 ms
-  qml: NanoBrowser[timing]: page ttfb 620 ms, dom 877 ms, load 878 ms, 0 kB in 1 resources
+  qml: NanoBrowser[timing]: page ttfb 620 ms, dom 877 ms, load 878 ms, 0 B in 1 resources
   qml: NanoBrowser[timing]: page 49.2 fps over 3.0 s while scrolling
   ```
   A screenshot taken 9 s apart with the window open gave identical pixels
@@ -103,7 +103,7 @@ before the page is fetched. Measured on the seat, three runs in a row:
   differs.
 
 So the build sets `-DNANOBROWSER_DEFAULT_CHROMIUM_GPU=off`, the knob the
-upstream commit `e0f825b` added, and `NANOBROWSER_CHROMIUM_GPU` still overrides
+upstream commit added, and `NANOBROWSER_CHROMIUM_GPU` still overrides
 it at run time, which keeps the modes comparable without a rebuild. What is
 lost on this board: WebGL and every GPU pixel of the page. What is not: Qt
 Quick's own GL, the VPU decode path and the panel's frame rate.
@@ -117,7 +117,7 @@ triangle for four seconds and prints what it got (`WEBGLPROBE webgl2`,
 involved.
 
 | `NANOBROWSER_CHROMIUM_GPU` | renderer | the page's answer |
-|---|---|---|
+| --- | --- | --- |
 | `off` | OpenGL | `WEBGLPROBE no context` (page loads, 49 fps scroll) |
 | `raster` | OpenGL | no probe line: the page is never fetched |
 | `full` | OpenGL | no probe line |

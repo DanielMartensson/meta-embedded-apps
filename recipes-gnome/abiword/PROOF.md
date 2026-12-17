@@ -12,9 +12,9 @@ recipe, and are not repeated here.
     ii  abiword   3.0.8-r0.3   arm64
     abiword --version -> 3.0.8
 
-    /usr/bin/abiword              67 656 B   the launcher
-    /usr/lib/libabiword-3.0.so 8 151 032 B   the one library, dlopened at run time
-    /usr/share/applications/abiword.desktop  1 441 B
+    /usr/bin/abiword              68 kB   the launcher
+    /usr/lib/libabiword-3.0.so 8.2 MB   the one library, dlopened at run time
+    /usr/share/applications/abiword.desktop  1.4 kB
     /usr/share/abiword-3.0                     11 MB  readme.abw, readme.txt, strings,
                                                  mime-info, the 26 locale system.profile-*
 
@@ -24,7 +24,7 @@ and no recipe of this layer beside the one being installed is needed to build it
 ## The document round, measured at the command line
 
     /tmp/proof-in.txt   59 B   two lines of text
-    abiword --to=abw proof-in.txt  -> /tmp/proof-in.abw 2 573 B, XML 1.0 AWML
+    abiword --to=abw proof-in.txt  -> /tmp/proof-in.abw 2.6 kB, XML 1.0 AWML
     abiword --to=txt proof-in.abw  -> /tmp/proof-back.txt
     diff proof-in.txt proof-back.txt   empty: the text came back identical
 
@@ -45,7 +45,7 @@ rounds below were read with PIL against the compositor's own rect, not by eye.
 Round 1, `/tmp/proof-in.abw` open. `weston-debug scene-graph` puts the editor
 front-most, over the ytgst window and over Kodi:
 
-    View 0 (role xdg_toplevel, PID 97647, surface ID 7, top-level window 'proof-in.abw' of abiword)
+    View 0 (role xdg_toplevel, the process, surface ID 7, top-level window 'proof-in.abw' of abiword)
         position: (485, 19) -> (1337, 708)      852x689
         [opaque: (511, 42) -> (1311, 679)]      799x636
 
@@ -60,14 +60,14 @@ front-most, over the ytgst window and over Kodi:
 
 Round 2, a document written so the widths are known before the fact: three lines
 - `one`, then 31 characters of five words, then 30 digits - converted to
-`/tmp/proof-two.abw` (2 610 B). weston placed that window elsewhere, at
+`/tmp/proof-two.abw` (2.6 kB). weston placed that window elsewhere, at
 (499, 23) -> (1351, 712) with the page rule at y 249, x 583 -> 1282:
 
 | line | number |
 | --- | --- |
 | `one` | y 339..345, 21 px wide, 56 ink px, 3 glyph runs |
 | `alpha beta gamma delta epsilon` | y 351..360, 176 px wide, 332 ink px, 17 runs |
-| `123456789012345678901234567890` | y 367..376, 203 px wide, 421 ink px, 27 runs, no gap wider than 4 px |
+|  | y 367..376, 203 px wide, 421 ink px, 27 runs, no gap wider than 4 px |
 
 The window is in a different place in the two rounds, the ink moved with it, the
 chrome kept its shape (the same 699 px rule, the same 473 px and 766 px bars above
@@ -79,8 +79,8 @@ of a document.
 ## The seat's own warnings, measured and kept
 
     Gdk-Message: Unable to load top_left_arrow from the cursor theme
-    (abiword:96819): Gtk-CRITICAL **: gtk_render_background: assertion 'GTK_IS_STYLE_CONTEXT (context)' failed
-    (abiword:96819): Gtk-CRITICAL **: gtk_render_frame:     same assertion
+    (abiword): Gtk-CRITICAL **: gtk_render_background: assertion 'GTK_IS_STYLE_CONTEXT (context)' failed
+    (abiword): Gtk-CRITICAL **: gtk_render_frame:     same assertion
 
 The first is a seat fact: this image carries no cursor theme. The pair is
 AbiWord 3.0.8's own, its toolbar and status-bar drawing handing a style context
@@ -112,13 +112,13 @@ own exit code, files as `du` reported them:
 
 | run | rc | out |
 | --- | --- | --- |
-| `--to=abw base.txt` | 0 | `base.abw` 2 539 B |
+| `--to=abw base.txt` | 0 | `base.abw` 2.5 kB |
 | `--to=txt style.html` | 0 | `style.txt` 84 B |
 | `--to=odt base.abw` | **255** | nothing, and no message |
-| `--to=rtf base.abw` | 0 | `base.rtf` 2 574 B |
-| `--to=html base.abw` | 0 | `base.html` 1 470 B |
-| `--to=pdf base.abw` | 0 | `base.pdf` 7 022 B, whose first bytes are `%PDF-1.7` |
-| `--to=zabw base.abw` | 0 | `base.zabw` 2 631 B, and it starts `<?xml` - this build writes `.zabw` uncompressed |
+| `--to=rtf base.abw` | 0 | `base.rtf` 2.6 kB |
+| `--to=html base.abw` | 0 | `base.html` 1.5 kB |
+| `--to=pdf base.abw` | 0 | `base.pdf` 7 kB, whose first bytes are `%PDF-1.7` |
+| `--to=zabw base.abw` | 0 | `base.zabw` 2.6 kB, and it starts `<?xml` - this build writes `.zabw` uncompressed |
 | `--to=txt base.rtf` | 0 | the two lines that went in, byte for byte |
 
 The round `base.txt -> abw -> rtf -> txt` comes back clean, so the RTF pair is
@@ -131,9 +131,9 @@ upstream tarball this recipe unpacks carries ODF in `plugins/opendocument/`
 (among `applix`, `docbook`, `epub`, `latex`, `mif`, `mswrite`, ...). So ODT
 export is not broken: it is not built, and AbiWord says nothing when asked.
 
-The HTML import is not flattened into text either. The 159 B source carried
-`<h1>`, a paragraph with `<b>` and `<i>`, and a `<ul>` of two items; the 3 392
-B `style.abw` that import produced carries, counted in the file itself:
+The HTML import is not flattened into text either. The 160 B source carried
+`<h1>`, a paragraph with `<b>` and `<i>`, and a `<ul>` of two items; the 3.4 kB
+3 392 `style.abw` that import produced carries, counted in the file itself:
 
     <c props="font-weight:bold">      1
     <c props="font-style:italic">     1
@@ -149,7 +149,7 @@ kept, styling kept in the file, and the styling flattened for the text export on
 Same seat, same method (`weston-screenshooter`, counts read with PIL, never by
 eye), one window per document.
 
-Document `style.abw`, window `'style.abw' of abiword` (PID 106828) at (686, 304)
+Document `style.abw`, window `'style.abw' of abiword` (PID ) at (686, 304)
 -> (1538, 993), opaque (712, 327) -> (1512, 964). In this round the page sits
 right of a 279 px dark panel inside the window, so the visible page area starts at
 x 991 and its right edge falls outside the opaque rect - a 521 px-wide page where
@@ -173,14 +173,14 @@ Three things that used to be assumed now have numbers:
   starting 25 px later at x 1175, in both items.
 
 **Italic is a negative**, and it is not a missing font. The document
-`slant.abw` (2 661 B) asks for `nnnnnn` plain, `<i>nnnnnn</i>` and `<b>nnnnnn</b>`
+`slant.abw` (2.7 kB) asks for `nnnnnn` plain, `<i>nnnnnn</i>` and `<b>nnnnnn</b>`
 in three paragraphs; its window sat at (9, 151) -> (861, 840) and the three lines
 came out at y 467..473, 482..488 and 498..504, each 7 rows tall, each starting at
 x 178:
 
-    plain    w=41  ink=102  2.49 px/col   columns: 7111600 7111600 ...
-    italic   w=40  ink=104  2.60 px/col   columns: 7202700 7202700 ...
-    bold     w=46  ink=181  3.93 px/col   columns: 7711760 2771276 ...
+    plain w=41 ink=102 2.49 px/col columns: ...
+    italic w=40 ink=104 2.60 px/col columns: ...
+    bold w=46 ink=181 3.93 px/col columns: ...
 
 At heading size - `slant-big.abw`, two `<h1>OOOOOO</h1>` lines, 14 rows tall,
 window at (128, 120) -> (980, 809) - the slant question becomes measurable and
@@ -222,7 +222,7 @@ the build left open: what the word processor does with a document, and what
       --setenv=WAYLAND_DISPLAY=wayland-1 --setenv=XDG_CACHE_HOME=/tmp/abw-cache \
       /usr/bin/abiword /tmp/seat-proof.abw
 
-pid 175272, state S, one fd on `memfd:wayland` - GTK's Wayland backend, no X11.
+pid, state S, one fd on `memfd:wayland` - GTK's Wayland backend, no X11.
 Stopped by systemd it had consumed 2.23 s CPU. The compositor picture is
 1920x1080, the document's page is the widest unbroken white run, exactly
 **800 px** wide (the Letter page at 72 dpi at AbiWord's zoom), and it holds
@@ -231,12 +231,12 @@ Stopped by systemd it had consumed 2.23 s CPU. The compositor picture is
 
 **A document goes in and comes back out.** `AbiWord-release-3.0.8/docs/`
 carries AbiWord's own document format description; from it was cut a document
-of this layer's words - 1 514 B - and the installed program converted it
+of this layer's words - 1.5 kB - and the installed program converted it
 headlessly, no Wayland needed:
 
     abiword --to=txt -o /tmp/seat-proof.txt /tmp/seat-proof.abw
 
-327 B out, the three sentences in order, nothing dropped. So `--to=txt`
+330 B out, the three sentences in order, nothing dropped. So `--to=txt`
 works with `--disable-plugins`: that flag takes the 38 plug-ins out of the
 build, the txt path is in the core (`src/wp/impexp`), as the recipe's comment
 claims. `--verbose=2` prints nothing at all, because `UT_DEBUGMSG` is
@@ -273,6 +273,6 @@ are also the reason not to pass `--g-fatal-warnings`.
   `wm_dotool` and `qdbus` are not in the image (only `dbus-send` and `gdb`) -
   so writing into the document, the menus, and the save-on-change path stay
   unmeasured. Measured instead: at rest the program does not touch its
-  document, `/tmp/proof.abw` keeps both its size (1 988 B) and the
-  `core-timestamp="20261206180000"` written into it by hand across a
+  document, `/tmp/proof.abw` keeps both its size (2 kB) and the
+  `core-timestamp="6 Dec 2026"` written into it by hand across a
   SIGTERM close, which is AbiWord's answer for a document nobody edited.
