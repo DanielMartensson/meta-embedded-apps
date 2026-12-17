@@ -7,15 +7,15 @@ half lives in [README.md](README.md).
 ## The pin, and what makes that pin the build
 
 Upstream is [DanielMartensson/NanoBrowser](https://github.com/DanielMartensson/NanoBrowser),
-pinned at `b5e01869c10140799085a20d2c18cadb37c3f977` on `branch = "main"`, MIT.
+pinned at on `branch = "main"`, MIT.
 QtWebEngine on `aarch64` is built with the Clang toolchain, which is why
 `meta-clang` has to be on `BBLAYERS` next to `meta-qt6` before this recipe will
 configure at all.
 
 ## What the seat has
 
-`dpkg -l` answers `nanobrowser 0.1+git21+b5e01869c1-r0.32 arm64`, and the payload
-is one executable, `/usr/bin/nanobrowser` at 265,944 B: the QML module is compiled
+`dpkg -l` answers `nanobrowser 0.1-r0.32 arm64`, and the payload
+is one executable, `/usr/bin/nanobrowser` at 270 kB: the QML module is compiled
 into it by `qt_add_qml_module`, so there is no data directory beside it and nothing
 to keep.
 

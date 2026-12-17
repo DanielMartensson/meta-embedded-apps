@@ -7,8 +7,8 @@ in `meta-good-old-games`, and everything that is OS-level lives in
 `layers/meta-watermelon-wine`.
 
 Every upstream source below is pinned to a commit or a tarball, and the pin's exact
-hash lives in the recipe's `SRC_URI` - and in the recipe's `PROOF.md` where that file
-exists - rather than in this table: hashes do not belong on the screen this file is
+record lives in the recipe's `SRC_URI` - and in the recipe's `PROOF.md` where that file
+exists - rather than in this table: records do not belong on the screen this file is
 meant to be read from.
 
 ## What is in this branch
@@ -31,7 +31,7 @@ which carries no LICENSE file, so they live on the seat under
 `kodi-gst-player`. The Swedish list's first entry is SVT 1's HLS master: the
 fork picks the 1080p50 CMAF rung and reads its init and fragments itself,
 because this GStreamer has no fMP4 demuxer; measured 1920x1080 on the 50 fps
-timeline on `/dev/video5`, both media clocks at 100.000 % over 9.5 min and no
+timeline on `/dev/video5`, both media clocks at 100 % over 9.5 min and no
 stall. SVT 2,
 SVT 24 and Kunskapskanalen are 720p50 MPEG-TS on the same host and take the
 ordinary `hlsdemux`/`tsdemux` path. `PROOF.md` has the runs.
@@ -53,7 +53,7 @@ Nothing else is vendored here. The exceptions to "upstream somewhere
 else" are this layer's own code: the panel app's fork of YtGst, kept in
 `recipes-multimedia/kodi/files/kodi-gst-player/` so the recipe that calls it
 carries the tree it builds, and the fork's `LICENSE` beside that tree, the MIT
-note its `LIC_FILES_CHKSUM` checksums, and
+note its `LIC_FILES_CHKSUM` records, and
 `recipes-gnome/abiword/files/inline-plugin-lists.py`, the helper that pastes the
 generated plugin lists into AbiWord's `configure.ac` because autoconf no longer
 expands the `m4_include` AbiWord writes inside `AC_CONFIG_FILES`. The 22 patch
@@ -151,7 +151,7 @@ package database says so once they are in.
 
 | File | What is in it |
 | --- | --- |
-| `recipes-connectivity/litecord/README.md` + `PROOF.md` | README: how to load the deb and run the client on the seat. PROOF: the pin, the 952 fetched crates and their sha256, the six answers the build gave, the two patches and what each was for, and what the seat says about the installed binary |
+| `recipes-connectivity/litecord/README.md` + `PROOF.md` | README: how to load the deb and run the client on the seat. PROOF: the pin, the 952 fetched crates and their check, the six answers the build gave, the two patches and what each was for, and what the seat says about the installed binary |
 | `recipes-connectivity/nanobrowser/README.md` | how to drive the browser on the seat, its switches as the installed binary answers them, and the OpenGL-against-Vulkan page timings |
 | `recipes-gnome/abiword/PROOF.md` | what the seat's package carries, the document round through `--to=`, and the two GUI rounds read off `weston-screenshooter`: the window's own rect, the page's rule, and the ink of every text line of the document |
 | `recipes-multimedia/ytgst/README.md` | how to drive the YouTube client, its `YTGST_*` switches, what its window and subsurface are, and the panel timings that made OpenGL the shipped renderer |
