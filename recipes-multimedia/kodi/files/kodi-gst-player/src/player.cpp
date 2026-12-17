@@ -209,6 +209,28 @@ static QString cookieFilePath()
     return QDir::tempPath() + QStringLiteral("/ytgst-cookies.txt");
 }
 
+// HLS fragments end in zero-payload TS padding packets. They advance the
+// continuity counter, but tsdemux only sees packets with payload, so the next
+// fragment's first packet - the PUSI that starts its IDR frame - looks like a
+// continuity mismatch and is dropped, smearing the picture until the next
+// fragment. GStreamer 1.30 lets an HLS pipeline turn the counter check off;
+// the layer's 1.28.5 backport adds the same property. Guarded so an older
+// GStreamer still builds and runs.
+static void relaxTsdemuxContinuity(GstElement *element)
+{
+    if (element
+        && g_object_class_find_property(G_OBJECT_GET_CLASS(element),
+                                        "ignore-continuity-counter"))
+        g_object_set(element, "ignore-continuity-counter", TRUE, nullptr);
+}
+
+// decodebin creates the audio demuxer itself, so catch its tsdemux as it lands.
+static void onDecodebinDeepElementAdded(GstBin *, GstBin *, GstElement *element,
+                                        gpointer)
+{
+    relaxTsdemuxContinuity(element);
+}
+
 // Links a pad that a demuxer only exposes once the stream arrives to the next
 // element in the chain.
 //
@@ -2218,6 +2240,7 @@ void Player::buildPipeline()
         localFile ? "filesrc" : (m_cmafVideo ? "appsrc" : "souphttpsrc"), "vsrc");
     GstElement *vdemux = gst_element_factory_make(hls ? "hlsdemux" : "qtdemux", "vdemux");
     GstElement *vtsdemux = hls ? gst_element_factory_make("tsdemux", "vtsdemux") : nullptr;
+    relaxTsdemuxContinuity(vtsdemux);
     // The queue between the demux and the parser matches youtube-play.sh; it
     // gives the decoder a bounded, back-pressured buffer so the V4L2 stateless
     // decoder is never starved or flooded.
@@ -2524,6 +2547,8 @@ void Player::buildPipeline()
                 // decoded audio over on a pad of its own.
                 g_signal_connect(adecode, "pad-added", G_CALLBACK(onDecodebinPadAdded),
                                  aconvert);
+                g_signal_connect(adecode, "deep-element-added",
+                                 G_CALLBACK(onDecodebinDeepElementAdded), nullptr);
                 if (!audioLinked) {
                     emit errorOccurred(QStringLiteral("Could not link the audio pipeline"));
                 } else {

@@ -1,0 +1,28 @@
+From: Mathieu Duponchelle <mathieu@centricular.com>
+Subject: [PATCH] adaptivedemux: Set tsdemux ignore-continuity-counter property
+
+Check for the new ignore-continuity-counter property and set it to true
+on tsdemux if present. Some HLS streams are broken at fragment boundaries
+and only play back correctly if we ignore the discontinuity.
+
+Backported from GStreamer 1.30 (upstream commit bb8af1f8cf2ef24835414983af3267b3d21c3681)
+to 1.28.5.
+
+Upstream-Status: Backport
+---
+--- a/ext/adaptivedemux2/gstadaptivedemux-stream.c
++++ b/ext/adaptivedemux2/gstadaptivedemux-stream.c
+@@ -1136,6 +1136,13 @@
+   if (G_OBJECT_TYPE (element) == tsdemux_type) {
+     GST_DEBUG_OBJECT (demux, "Overriding tsdemux ignore-pcr to TRUE");
+     g_object_set (element, "ignore-pcr", TRUE, NULL);
++
++    if (g_object_class_find_property (G_OBJECT_GET_CLASS (element),
++            "ignore-continuity-counter")) {
++      GST_DEBUG_OBJECT (demux,
++          "Overriding tsdemux ignore-continuity-counter to TRUE");
++      g_object_set (element, "ignore-continuity-counter", TRUE, NULL);
++    }
+   }
+ }
+ 
