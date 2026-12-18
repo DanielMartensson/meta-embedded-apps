@@ -1,0 +1,197 @@
+Upstream-Status: Inappropriate [seat-specific]
+--- a/xbmc/application/Application.cpp
++++ b/xbmc/application/Application.cpp
+@@ -177,6 +177,11 @@
+ #include <memory>
+ #include <mutex>
+ 
++// On glibc, returning the freed skin textures to the allocator is not automatic:
++// malloc keeps the arenas after CApplicationSkinHandling::UnloadSkin() has
++// dropped them. This is only asked for when the seat's panel app owns the picture.
++#include <malloc.h>
++
+ //TODO: XInitThreads
+ #ifdef HAVE_X11
+ #include <X11/Xlib.h>
+@@ -1918,7 +1923,8 @@ int CApplication::Run()
+ 
+   std::chrono::time_point<std::chrono::steady_clock> lastFrameTime;
+   std::chrono::milliseconds frameTime;
+-  const unsigned int noRenderFrameTime = 15; // Simulates ~66fps
++  const unsigned int normalNoRenderFrameTime = 15; // Simulates ~66fps
++  const unsigned int suspendedNoRenderFrameTime = 500; // An external player owns the screen
+ 
+   CFileItemList& playlist = CServiceBroker::GetAppParams()->GetPlaylist();
+   if (playlist.Size() > 0)
+@@ -1948,6 +1954,9 @@ int CApplication::Run()
+     }
+     else if (!renderGUI)
+     {
++      const unsigned int noRenderFrameTime =
++          m_guiSuspendedForExternalPlayer ? suspendedNoRenderFrameTime : normalNoRenderFrameTime;
++
+       auto now = std::chrono::steady_clock::now();
+       frameTime = std::chrono::duration_cast<std::chrono::milliseconds>(now - lastFrameTime);
+       if (frameTime.count() < noRenderFrameTime)
+@@ -3243,6 +3252,23 @@ void CApplication::Process()
+ // We get called every 500ms
+ void CApplication::ProcessSlow()
+ {
++  // When the seat's panel app owns the picture, Kodi should not keep its
++  // menu's textures alive. Unload the GUI here, once, and wake it after the
++  // external process has gone away.
++  if (GetComponent<CApplicationPlayer>()->IsExternalPlaying())
++  {
++    SuspendGUIForExternalPlayer();
++
++    // Other threads can still return their freed allocations to the allocator
++    // while the panel app owns the screen, so the trim runs with the slow loop.
++    malloc_trim(0);
++    return;
++  }
++  else if (m_guiSuspendedForExternalPlayer)
++  {
++    ResumeSuspendedGUI();
++  }
++
+   // process skin resources (skin timers)
+   GetComponent<CApplicationSkinHandling>()->ProcessSkin();
+ 
+@@ -3680,6 +3706,107 @@ void CApplication::SetLoggingIn(bool switchingProfiles)
+   GetComponent<CApplicationSkinHandling>()->m_saveSkinOnUnloading = !switchingProfiles;
+ }
+ 
++void CApplication::SuspendGUIForExternalPlayer()
++{
++  if (m_guiSuspendedForExternalPlayer)
++    return;
++
++  CGUIComponent* gui = CServiceBroker::GetGUI();
++  if (!gui)
++    return;
++
++  CGUIWindowManager& windowManager = gui->GetWindowManager();
++
++  const int activeWindow = windowManager.GetActiveWindow();
++  m_suspendedActiveWindow = activeWindow == WINDOW_INVALID ? -1 : activeWindow;
++  m_suspendedFocusedControl = -1;
++  m_suspendedSkin.clear();
++
++  if (m_suspendedActiveWindow >= 0)
++  {
++    CGUIWindow* window = windowManager.GetWindow(m_suspendedActiveWindow);
++    if (window)
++      m_suspendedFocusedControl = window->GetFocusedControlID();
++  }
++
++  const std::shared_ptr<CSettings> settings = CServiceBroker::GetSettingsComponent()->GetSettings();
++  if (settings)
++    m_suspendedSkin = settings->GetString(CSettings::SETTING_LOOKANDFEEL_SKIN);
++
++  CLog::Log(LOGINFO,
++            "CApplication: suspending the GUI for an external player - skin {}, window {}, control {}",
++            m_suspendedSkin.empty() ? "<not named>" : m_suspendedSkin,
++            m_suspendedActiveWindow,
++            m_suspendedFocusedControl);
++
++  m_guiSuspendedForExternalPlayer = true;
++  GetComponent<CApplicationPowerHandling>()->SetRenderGUI(false);
++
++  // No window is showing while the panel app owns the picture, so the
++  // background jobs that keep Kodi's library and add-on listings awake are
++  // paused until the external process has finished.
++  CServiceBroker::GetJobManager()->PauseJobs();
++
++  // The application loop does not render while m_renderGUI is false, and the
++  // skin's textures and windows are the part that costs the most memory in a
++  // Kodi that has just handed its picture to another process.
++  GetComponent<CApplicationSkinHandling>()->UnloadSkin();
++
++  malloc_trim(0);
++}
++
++void CApplication::ResumeSuspendedGUI()
++{
++  if (!m_guiSuspendedForExternalPlayer)
++    return;
++
++  m_guiSuspendedForExternalPlayer = false;
++
++  CGUIComponent* gui = CServiceBroker::GetGUI();
++  if (!gui)
++    return;
++
++  CGUIWindowManager& windowManager = gui->GetWindowManager();
++
++  const std::shared_ptr<CSettings> settings = CServiceBroker::GetSettingsComponent()->GetSettings();
++  const std::string skinID = m_suspendedSkin.empty() && settings
++                                 ? settings->GetString(CSettings::SETTING_LOOKANDFEEL_SKIN)
++                                 : m_suspendedSkin;
++
++  if (!skinID.empty())
++  {
++    if (!GetComponent<CApplicationSkinHandling>()->LoadSkin(skinID))
++    {
++      CLog::Log(LOGERROR, "CApplication: failed to reload the skin after the external player ended: {}",
++                skinID);
++    }
++  }
++
++  if (m_suspendedActiveWindow >= 0)
++  {
++    windowManager.ActivateWindow(m_suspendedActiveWindow);
++
++    if (m_suspendedFocusedControl >= 0)
++    {
++      CGUIWindow* window = windowManager.GetWindow(m_suspendedActiveWindow);
++      if (window)
++      {
++        CGUIMessage msg(GUI_MSG_SETFOCUS, m_suspendedActiveWindow, m_suspendedFocusedControl, 0);
++        window->OnMessage(msg);
++      }
++    }
++  }
++  else
++  {
++    windowManager.ActivateWindow(WINDOW_HOME);
++  }
++
++  GetComponent<CApplicationPowerHandling>()->SetRenderGUI(true);
++  CServiceBroker::GetJobManager()->UnPauseJobs();
++
++  CLog::Log(LOGINFO, "CApplication: the external player is done - the GUI is awake again");
++}
++
+ void CApplication::PrintStartupLog()
+ {
+   CLog::Log(LOGINFO, "-----------------------------------------------------------------------");
+diff --git a/xbmc/application/Application.h b/xbmc/application/Application.h
+index 397506e..5a4a78b 100644
+--- a/xbmc/application/Application.h
++++ b/xbmc/application/Application.h
+@@ -184,6 +184,13 @@ public:
+ 
+   void SetLoggingIn(bool switchingProfiles);
+ 
++  // While an external player process owns the picture, the application puts
++  // its GUI away: the skin is unloaded, rendering is switched off, and the
++  // window that was showing before the hand-off is remembered so it can be
++  // brought back after the process ends.
++  void SuspendGUIForExternalPlayer();
++  void ResumeSuspendedGUI();
++
+   std::unique_ptr<CServiceManager> m_ServiceManager;
+ 
+   /*!
+@@ -225,6 +232,11 @@ protected:
+   std::chrono::time_point<std::chrono::steady_clock> m_lastRenderTime;
+   bool m_skipGuiRender = false;
+ 
++  bool m_guiSuspendedForExternalPlayer = false;
++  int m_suspendedActiveWindow = -1;
++  int m_suspendedFocusedControl = -1;
++  std::string m_suspendedSkin;
++
+   std::unique_ptr<MUSIC_INFO::CMusicInfoScanner> m_musicInfoScanner;
+ 
+   bool PlayStack(CFileItem& item, bool bRestart);

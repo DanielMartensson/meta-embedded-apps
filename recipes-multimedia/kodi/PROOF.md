@@ -453,7 +453,7 @@ The round, one item at a time, `Player.Open` then three samples then
 `Player.Stop`: the YouTube add-on's `plugin://plugin.video.youtube/play/?video_id=aqz-KE-bpKQ`
 (no API key on that card at all - the plugin's own fallback resolved a real
 `https://manifest.googlevideo.com/api/manifest/hls_variant/...` address and Kodi
-handed it to the app), SVT 1 `https://svt-live-channel.akamaized.net/l4/se/svt1/master.m3u8`,
+handed it to the app), SVT 1 (an address from the seat's generated playlist),
 Expressen TV, Sundskanalen, CGTN Français, Air Connect TV, Handicap TV, then the
 film `/gamedata/media/motion60.mp4`. `Player.Open` answered `"OK"` for every one,
 and `Player.Stop` `"OK"` after it. The panel app's own numbers while Sundskanalen
@@ -529,3 +529,41 @@ The installed QML has three mode properties, `isMovie`, `isYouTube`, and
 `isIptv`. The speed control is greyed and deaf for `isIptv`. The CC control
 stays available for `isYouTube`, and for `isIptv` it becomes grey and deaf
 only when the player has no subtitle tracks to offer.
+
+## Kodi sleeps while the panel app owns the picture
+
+`kodi` moved to `r0.88` for the GUI-sleep patch:
+
+    0041-kodi-puts-its-gui-away-while-the-external-player-owns-the-picture.patch
+
+The patch looks for `CApplicationPlayer::IsExternalPlaying()` in the application's slow
+loop. When that answer is true, Kodi remembers the skin and the active window and focused
+control, switches rendering off, pauses its background jobs, unloads the skin, and trims
+what the allocator can return. When the external process has gone, the slow loop loads the
+remembered skin, activates the remembered window and focused control, unpauses the jobs,
+and switches rendering back on.
+
+The seat's round measured the three states with `/proc`, with Kodi PID `4522` and
+`kodi-gst-player` PID `4600`:
+
+| state | Kodi CPU over 10 s | Kodi RSS |
+| --- | ---: | ---: |
+| idle before the hand-off | 1.9 % | 174952 kB |
+| the panel app owns the picture | 0.6 % | 160088 kB |
+| the panel app has ended | 0.7 % | 184056 kB |
+
+The hand-off and the wake-up are logged by Kodi itself:
+
+    ExternalPlayer Filename: /usr/bin/kodi-gst-player
+    ExecuteAppLinux: "/usr/bin/kodi-gst-player" "<the generated playlist's live address>"
+    CApplication: suspending the GUI for an external player - skin skin.estuary, window 10000, control 0
+    Unloaded skin
+    ...
+    ExecuteAppLinux: Failure: 15
+    load skin from: /usr/share/kodi/addons/skin.estuary/ (version: 4.0.0)
+    Activating window ID: 10000
+    CApplication: the external player is done - the GUI is awake again
+
+The address in that log belongs to the seat's generated playlist and is not part of the
+repository. `Failure: 15` is the expected status of the panel-app process when this test
+closes it deliberately; Kodi treats the ended process as the signal to wake up.

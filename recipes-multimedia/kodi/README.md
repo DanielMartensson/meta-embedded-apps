@@ -90,3 +90,20 @@ stays in the strip but is drawn as a disabled control, and CC becomes a real
 control only when the channel actually offers subtitle tracks. A disabled
 control is not hidden: it keeps its place in the row, fades to 0.4 opacity,
 and its mouse area is switched off.
+
+## While the panel app owns the picture, Kodi puts its own menu away
+
+Kodi's application notices that its player is an external process and puts its GUI
+away for the duration of that hand-off:
+
+- the skin name and the active window - and the focused control inside that window -
+  are remembered;
+- rendering is switched off, background jobs are paused, and the skin's windows,
+  textures and fonts are unloaded;
+- the application loop lengthens its idle pause to 500 ms while the panel app
+  owns the screen;
+- after the panel app process has gone away, the same remembered skin and window
+  are loaded and activated, the focused control is restored, jobs are resumed and
+  Kodi's rendering is switched back on.
+
+This is the seat-specific Kodi patch `0041-kodi-puts-its-gui-away-while-the-external-player-owns-the-picture.patch`.
