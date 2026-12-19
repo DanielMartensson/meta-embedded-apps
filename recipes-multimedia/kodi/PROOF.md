@@ -605,3 +605,27 @@ particular that the proxy is the thing at `127.0.0.1:8095`, and that the
     script.module.slyguy - Proxy Started: http://127.0.0.1:8095/
     script.module.slyguy - Widevine Level (fallback): 3
     EXCEPTION: Unknown addon id 'inputstream.adaptive'.
+
+## The hand-back that a refused stream was missing, r0.11
+
+One news channel (`USBB2200014DK`) has a `master.m3u8` its CDN answers with a 403
+page, so it is the cheapest way to reach the seat's worst failure: the picture
+belongs to the panel app, the stream is not coming back, and nothing ends.
+
+The same refused address, one build either side of the fix, with `timeout 45`
+around the app so the old build's own run is what times out:
+
+    old, r0.10: rc=124, still running when the timeout killed it after 45s
+    new, r0.11: rc=0, closed itself after 2.8s
+
+The new build's journal lines are the ones to grep for in a later round:
+
+    kodi-gst-player: GStreamer error: Forbidden
+    kodi-gst-player: the stream failed in a Kodi session - closing
+    qml: kodi-gst-player: closing the player
+
+`Player.Stop` is not the same path, and is measured separately: on a direct
+`https://.../master.m3u8` handed to the panel app it answers `OK` while the panel
+app keeps running and Kodi stays asleep behind it, and on a `plugin://` item
+Kodi takes down the whole application instead. That asymmetry is why the app
+ends its own Kodi session when the session is over.

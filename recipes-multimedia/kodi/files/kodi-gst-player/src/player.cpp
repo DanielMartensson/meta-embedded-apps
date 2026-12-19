@@ -2789,6 +2789,17 @@ void Player::onBusMessage(GstBus *bus, GstMessage *msg, gpointer userData)
             self->m_playing = false;
             emit self->playingChanged();
             emit self->errorOccurred(message);
+            // A stream Kodi asked for is not coming back on its own: Kodi waits
+            // for this process and keeps its own menu hidden while it lives, so
+            // sitting open on a stream that failed left the seat dark behind a
+            // black picture, with the panel still spending CPU, until the
+            // process ended by itself. The hand-back is the one an ended film
+            // already makes.
+            if (self->m_kodiSession)
+            {
+                fprintf(stderr, "kodi-gst-player: the stream failed in a Kodi session - closing\n");
+                emit self->endOfStream();
+            }
             break;
         }
         case GST_MESSAGE_EOS:

@@ -126,9 +126,9 @@ signals:
     void downloadProgressChanged();
     void downloadStatusChanged();
     void errorOccurred(const QString &message);
-    // The end of a film that was already on the disk was reached: Kodi waits
-    // for this process, so the application has to end here, not wait for the
-    // play button.
+    // The hand-off Kodi started is over: the film on the disk reached its end,
+    // or a live stream finished or failed. Kodi waits for this process, so the
+    // application has to end here, not wait for the play button.
     void endOfStream();
 
 private:
