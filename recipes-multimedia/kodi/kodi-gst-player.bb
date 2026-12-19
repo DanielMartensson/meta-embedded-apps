@@ -46,12 +46,18 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # transport counter without payload, and tsdemux dropped the next fragment's
 # IDR frame as a continuity mismatch (the smeared picture). The layer's
 # GStreamer 1.28.5 backport adds the property; guarded for GStreamer without it.
+# r0.11 hands the screen back when a stream Kodi asked for ends or fails: the
+#   close on endOfStream was gated on the film being a file on the disk, so a
+#   live stream whose CDN refused it (one news channel whose master.m3u8 came
+#   back as an Akamai 403 page through the slyguy proxy) left the panel open
+#   over a black picture with the player still spending CPU, and Kodi asleep
+#   behind it, until the process ended by itself minutes later.
 # r0.10 names the three things this player can be handed by Kodi and gives each
 # its own answer for the controls that do not belong to it. The address tells
 # them apart: the YouTube plugin address keeps speed and CC, while an IPTV
 # channel address keeps speed in the row but greyed and deaf, and leaves CC
 # available only when that channel actually offers subtitle tracks.
-PKGR = "r0.10"
+PKGR = "r0.11"
 
 SECTION = "graphics"
 

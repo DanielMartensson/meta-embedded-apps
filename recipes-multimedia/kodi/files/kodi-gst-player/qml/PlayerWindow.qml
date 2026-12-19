@@ -305,13 +305,13 @@ Window {
         id: filmEndTimer
         interval: 0
         onTriggered: {
-            // The film that was on the disk reached its end. Kodi waits for this
-            // process and stays hidden while it lives, so the film ending is
-            // the hand-back of the screen; ESC is the same path by hand. The
-            // timer keeps the close out of GStreamer's EOS callback, which
-            // runs on the pipeline's thread.
-            if (playerWindow.isLocal)
-                playerWindow.closePlayer();
+            // endOfStream only arrives for a hand-off Kodi started - Player
+            // checks m_kodiSession before emitting it - and Kodi waits for this
+            // process, so the hand-back belongs to every such hand-off: the film
+            // that was on the disk, and the live stream that ended or failed.
+            // The timer keeps the close out of GStreamer's callback, which runs
+            // on the pipeline's thread.
+            playerWindow.closePlayer();
         }
     }
 
