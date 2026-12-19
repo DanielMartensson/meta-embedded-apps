@@ -91,6 +91,39 @@ control only when the channel actually offers subtitle tracks. A disabled
 control is not hidden: it keeps its place in the row, fades to 0.4 opacity,
 and its mouse area is switched off.
 
+## Samsung TV Plus, the free live-TV list the seat can watch with no account
+
+`slyguy.samsung.tv.plus` 0.2.5, `script.module.slyguy` 0.87.9 and `slyguy.dependencies`
+0.0.30 travel in one allarch package, `kodi-addons-samsungtvplus.bb`, beside this file.
+Nothing in them compiles: each zip is copied into
+`/usr/lib/kodi/addons/<id>` in the shape the add-on already has, which is why the
+recipe owns its `PKGR` counter and clears the copied files' owner.
+
+Nothing has to be paid for, signed in or unlocked to watch it. The add-on's own
+`addon.xml` asks for no account and no credential of any kind, its channels are
+plain HLS rather than the Widevine streams the rest of that repository leans on,
+and the resolved address is handed to the seat's `playercorefactory.xml` rule, so
+these channels decode on the VPU like the films and the IPTV channels do. The
+channel list is read when the panel asks for it, from `i.mjh.nz`; a station is
+resolved through `https://jmp2.uk/stvp-<id>`, and the add-on's own local proxy
+answers on `127.0.0.1:8095` on the way.
+
+One patch, `0001-keep-these-add-ons-at-the-versions-this-recipe-fetched.patch`,
+takes out exactly two things, both so the seat keeps the versions this recipe
+fetched: the `<import>repository.slyguy</import>` both modules declare, which
+would have Kodi resolve them against a third-party repository the image does not
+carry, and the `check_repo()` import and call in the common code's service loop,
+which downloads that repository's `addon.xml` and replaces the files on the seat
+when its timer comes round. `repository.slyguy` itself is deliberately not shipped.
+
+Licensing is stated, not guessed: upstream carries an empty `<license/>` element
+and no licence file in any of the three zips, so the recipe declares
+`LicenseRef-SlyGuy-No-License` and ships that statement with the package, the
+same way the devilutionx engine beside this layer carries its own non-standard
+terms. `slyguy.dependencies` bundles third-party Python modules that also ship
+no licence of their own, which is part of what that note covers; a seat that
+needs a stated licence should not carry these three add-ons.
+
 ## While the panel app owns the picture, Kodi puts its own menu away
 
 Kodi's application notices that its player is an external process and puts its GUI

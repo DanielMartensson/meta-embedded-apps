@@ -1,0 +1,42 @@
+Upstream-Status: Inappropriate [seat-specific]
+
+
+--- a/script.module.slyguy/addon.xml
++++ b/script.module.slyguy/addon.xml
+@@ -2,7 +2,6 @@
+ <addon id="script.module.slyguy" name="SlyGuy Common" provider-name="SlyGuy" version="0.87.9">
+   <requires>
+     <import addon="slyguy.dependencies" version="0.0.30"/>
+-    <import addon="repository.slyguy" version="0.0.9"/>
+   </requires>
+   <extension point="xbmc.python.pluginsource" library="default.py">
+     <provides>executable</provides>
+--- a/slyguy.dependencies/addon.xml
++++ b/slyguy.dependencies/addon.xml
+@@ -1,7 +1,6 @@
+ <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+ <addon id="slyguy.dependencies" name="SlyGuy Dependencies" provider-name="SlyGuy" version="0.0.30">
+   <requires>
+-    <import addon="repository.slyguy"/>
+   </requires>
+   <extension point="xbmc.python.module" library="resources/modules" />
+   <extension point="xbmc.addon.metadata">
+--- a/script.module.slyguy/resources/lib/service.py
++++ b/script.module.slyguy/resources/lib/service.py
+@@ -13,7 +13,7 @@
+ 
+ from .proxy import Proxy
+ from .player import Player
+-from .util import check_updates, check_repo
++from .util import check_updates
+ from .constants import *
+ 
+ 
+@@ -115,7 +115,6 @@
+                         _check_news()
+ 
+                     call_keep_alives()
+-                    check_repo()
+             except Exception as e:
+                 log.exception(e)
+                 log.warning('Service loop failed')
