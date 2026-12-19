@@ -567,3 +567,41 @@ The hand-off and the wake-up are logged by Kodi itself:
 The address in that log belongs to the seat's generated playlist and is not part of the
 repository. `Failure: 15` is the expected status of the panel-app process when this test
 closes it deliberately; Kodi treats the ended process as the signal to wake up.
+
+## Samsung TV Plus - the package, and the seat's numbers
+
+    dpkg -s kodi-addons-samsungtvplus
+    Package: kodi-addons-samsungtvplus
+    Status: install ok installed
+    Version: 1.0-r0.1
+
+The deb is 1659896 bytes and holds 1189 files, all root-owned; 14.1 MB of add-on
+files land under `/usr/lib/kodi/addons` (`slyguy.samsung.tv.plus`,
+`script.module.slyguy`, `slyguy.dependencies`). The `repository.slyguy` directory
+that an earlier round had copied in by hand is deleted on the seat, and after it
+the installed files carry no trace of it:
+
+    grep -rl repository.slyguy /usr/lib/kodi/addons/slyguy.samsung.tv.plus \
+                   /usr/lib/kodi/addons/script.module.slyguy   -> no output
+    grep -c check_repo /usr/lib/kodi/addons/script.module.slyguy/service.py -> 0
+
+Browsing, through `plugin://slyguy.samsung.tv.plus/` over the JSON-RPC on 9090:
+the top level answers 5 entries; `?_=live_tv&code=us` answers 21 groups; the
+`News & Opinion` group answers 23 channels.
+
+Playing `USBA370000104` execs the panel app, `kodi-gst-player` with the station's
+proxied Google DAI `master.m3u8`, and the suspend/resume pair of patch 0041 runs
+around it:
+
+    CApplication: suspending the GUI for an external player - skin skin.estuary, window 10000, control 0
+    CApplication: the external player is done - the GUI is awake again
+
+The common code's own lines are worth knowing when a channel is read, in
+particular that the proxy is the thing at `127.0.0.1:8095`, and that the
+`inputstream.adaptive` complaint is harmless for the channels this seat plays
+- they are plain HLS, no Widevine:
+
+    script.module.slyguy - Shared Service: Started
+    script.module.slyguy - Proxy Started: http://127.0.0.1:8095/
+    script.module.slyguy - Widevine Level (fallback): 3
+    EXCEPTION: Unknown addon id 'inputstream.adaptive'.
