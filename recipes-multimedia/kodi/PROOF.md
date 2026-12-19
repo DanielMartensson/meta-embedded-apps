@@ -629,3 +629,57 @@ The new build's journal lines are the ones to grep for in a later round:
 app keeps running and Kodi stays asleep behind it, and on a `plugin://` item
 Kodi takes down the whole application instead. That asymmetry is why the app
 ends its own Kodi session when the session is over.
+
+## What this stack costs the seat, in CPU and RAM
+
+All of it was read from `/proc` on the seat, with nothing installed for the
+purpose: fields 14 and 15 of `stat` are centiseconds of CPU, so 100 clocks is
+one core spent over a one-second window, and the seat has two cores. `ps`
+percent-CPU is an average since the process started and says nothing about a
+phase, so it is not quoted. Kodi ran as user `weston` under its own systemd
+user unit, stopped between phases.
+
+    a resting Kodi, nothing on screen   673 clocks over 90s  = 7.5% of one core
+        main thread 465, LanguageInvoker 155, PeripEventScan 14, AESink 6
+    the same while the panel app owns the picture
+                                          84 clocks over 72s  = 1.2% of one core
+        PeripEventScan 32, LanguageInvoker 23, main thread 20
+    the panel app during a live HLS channel
+                                         117 clocks over 6s  = 19.5% of one core
+        multiqueue0:src 28, vqueue:src 26, QNetworkAccessM 25, main 15, threaded-ml 8
+    Kodi at startup                    351 clocks over 3.3s = 106% of one core
+        the JSON-RPC on 9090 answers 3.0s in; nothing is running before it
+    the wake path, after the panel app is told to leave
+                                          161 clocks over 18s, main thread 81
+        and the GUI is awake again 1.0s after the signal
+
+The second row is patch 0041's answer being measured: with rendering off, jobs
+paused and the skin unloaded, a Kodi that has handed its picture away is
+nearly free, and the cost of a playing channel sits in the panel app - whose
+decode is the VPU's (`v4l2slh264dec`) and whose CPU is the demux, the segment
+fetch and the network threads, not the H.264.
+
+RSS, same sessions: 153 MB when the menu is up and about 216 MB ninety seconds
+into a session that has read a listing; 211 MB after 25 minutes of sitting idle,
+247 MB after two hours in the earlier round - a slow creep that stays in that
+band. The panel app holds 145 MB at rest and 169 MB into a live channel.
+
+What still costs, and is not the GUI:
+
+    Player.Open on a plugin://slyguy.samsung.tv.plus item blocks 30-70s
+        while the add-on resolves the station through jmp2.uk and Google DAI;
+        the panel app is not started until that answer arrives.
+    a listing is a burst, not a load: the add-on's top level read cost 43 clocks
+        over 0.25s - 170% of one core for a quarter of a second - and its 21
+        groups and the 23 channels of one group cost the same again each.
+    `Player.Stop` is not a hand-back: on a direct https://.../master.m3u8 it
+        answers OK while the panel app keeps running and Kodi stays asleep
+        behind it, and on a plugin item Kodi takes down the whole application.
+        The refused-stream path is now ended by the app itself (r0.11 above),
+        and a panel app sent the signal Kodi's own teardown sends leaves the
+        GUI awake 1.0s later.
+
+Thermal, because the seat has no fan: its two zones sit at 48.3-49.9 °C with
+nothing running, and a Kodi session lifts them to 52-57 °C. A round of
+measurement therefore stops Kodi, and waits for both zones to fall back below
+51 °C before starting the next, up to 15 minutes of cooling.
