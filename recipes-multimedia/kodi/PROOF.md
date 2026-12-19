@@ -680,6 +680,93 @@ What still costs, and is not the GUI:
         GUI awake 1.0s later.
 
 Thermal, because the seat has no fan: its two zones sit at 48.3-49.9 °C with
-nothing running, and a Kodi session lifts them to 52-57 °C. A round of
+nothing running, and a Kodi session lifts them to 52-59 °C. A round of
 measurement therefore stops Kodi, and waits for both zones to fall back below
 51 °C before starting the next, up to 15 minutes of cooling.
+
+One later resting session sampled in six 30 s windows agreed once its first
+window was past: window 1 was a startup burst of 1502 clocks (50.1% of one core,
+`LanguageInvoker` 1234), and windows 2-5 held 212-214 clocks each (7.1% of one
+core) with `kodi.bin` 152-156 and `LanguageInvoker` 47-56; Kodi RSS 202592 kB,
+zones 48.36/49.19 -> 49.14/50.07 °C.
+
+## The 1080p film, played to its end by one clean Kodi
+
+The film is `/gamedata/videos/big_buck_bunny_1080p_h264.mov`, 725106140 bytes
+(`sha256 dc2146a2b1172def56730143ad80cd1825b7fad15f1fc9c23a4e7d01a741ac11`).
+In the 16:08-16:18 run the harness cleared any earlier `kodi.bin` first, then
+started one Kodi and opened the film over JSON-RPC (Kodi pid 13215, panel app
+pid 13247):
+
+    kodi gone: True
+    kodi ready in 3.0s
+    Player.Open -> OK in 0.1s
+    CApplication: suspending the GUI for an external player - skin skin.estuary, window 10000, control 9000
+    ExecuteAppLinux: "/usr/bin/kodi-gst-player" "/gamedata/videos/big_buck_bunny_1080p_h264.mov"
+
+The panel app's journal for that run:
+
+    Dec 19 16:08:43 ... kodi-gst-player: character type was ANSI_X3.4-1968, using en_US.UTF-8
+    Dec 19 16:08:43 ... kodi-gst-player: using OpenGL renderer (the build's choice)
+    Dec 19 16:08:44 ... qml: panel built: 720 140 root 720 140 chrome 720 140 items 16
+    Dec 19 16:08:44 ... qml: kodi-gst-player panel: window 0 0 1920 1080 scale 1.5 film 1920 1080 strip 420 846 root 720 140 1.5 chrome 720 140 1 visible true
+    Dec 19 16:08:45 ... kodi-gst-player: picture embedded in the application's own window
+    Dec 19 16:08:46 ... kodi-gst-player: length of the film: 596461 ms
+    Dec 19 16:18:42 ... kodi-gst-player: the film ended, closing
+    Dec 19 16:18:42 ... qml: kodi-gst-player: closing the player
+    2026-12-19 16:18:43.616 T:13215 info <general>: CApplication: the external player is done - the GUI is awake again
+
+The film is 9 min 56.461 s long and the panel app closed itself at its end;
+its closing lines are at 16:18:42 and Kodi's wake line is at 16:18:43.616.
+
+## What the film cost the seat
+
+A 10 s `/proc` sample during the film:
+
+    kodi-gst-player  167 clocks = 16.7% of one core, 151420 kB RSS
+    kodi.bin          10 clocks =  1.0% of one core, 186280 kB RSS
+    thermal zones    57787 / 59009 m°C = 57.787 / 59.009 °C
+
+That is the hottest state measured on the seat: Kodi is asleep behind the panel
+app at 1.0% of one core, and the panel app's 16.7% is the demux and stream path
+around the VPU decode. After the film stopped, the cooling loop read:
+
+    55.638 / 56.371 °C
+    53.830 / 54.710 °C
+    52.951 / 53.733 °C
+    52.218 / 53.049 °C
+    51.730 / 52.690 °C
+    51.339 / 52.218 °C
+    51.095 / 51.876 °C
+    50.820 / 51.632 °C
+
+## No film screenshot, and why
+
+The seat's weston carries only `desktop-shell`, `fullscreen-shell`,
+`kiosk-shell`, `libexec_weston`, `screen-share` and `systemd-notify` modules;
+there is no screenshooter module, and `weston-screenshooter` writes nothing.
+The only PNGs under `/home/weston` are dated 15 Dec. The film run therefore has
+no new picture file: its evidence is the journal, Kodi's log, the two pids and
+the `/proc` CPU/RSS sample in the section above.
+
+## Two Kodi processes: the stale one, and the clean exit
+
+Before the film run a second `/usr/lib/kodi/kodi.bin` (pid 9051) had been alive
+since about 12:53, started with no systemd unit and no arguments:
+
+    PID  ELAPSED  %CPU  RSS    COMMAND
+    9051 02:47:21  9.8  254640 /usr/lib/kodi/kodi.bin
+    state=S wchan=__futex_wait threads=26
+
+It was a full Kodi with its own fullscreen window; beside the harness's Kodi it
+put two Kodi GUIs over the seat, which is what made a session look audio-only.
+Killing it left one Kodi. The film harness now clears any process whose cmdline
+contains `kodi.bin` before starting its own and checks `kodi gone: True`.
+
+Kodi also leaves cleanly on SIGTERM; the 16:26 check logged:
+
+    2026-12-19 16:26:51.221 T:13215 info <general>: Unloaded skin
+    2026-12-19 16:26:51.287 T:13215 info <general>: unload sections
+    2026-12-19 16:26:51.432 T:13215 info <general>: Exiting the application...
+
+and the process was gone right away (`kodi gone after 0s: yes`).

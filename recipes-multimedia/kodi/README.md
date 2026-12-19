@@ -140,3 +140,19 @@ away for the duration of that hand-off:
   Kodi's rendering is switched back on.
 
 This is the seat-specific Kodi patch `0041-kodi-puts-its-gui-away-while-the-external-player-owns-the-picture.patch`.
+
+## One Kodi, and a film that plays to its end
+
+Run one Kodi, through its systemd unit or the harness. A second
+`/usr/lib/kodi/kodi.bin` started by hand with no unit leaves two fullscreen
+Kodi windows stacked on the seat, and the session then looks audio-only with no
+picture. The film harness clears any running `kodi.bin` before it starts Kodi,
+so every film run begins with one clean instance. Kodi also stops cleanly when
+it is sent SIGTERM, the signal `systemctl --user stop` sends.
+
+The 1080p Big Buck Bunny film on the seat's card plays through the panel app
+while Kodi sleeps behind it: the panel window carries the picture and its
+controls, and `kodi.bin` holds no video device. When the film ends, the panel
+app closes itself (`qml: kodi-gst-player: closing the player`) and Kodi wakes
+with its menu restored (`CApplication: the external player is done - the GUI is
+awake again`).
