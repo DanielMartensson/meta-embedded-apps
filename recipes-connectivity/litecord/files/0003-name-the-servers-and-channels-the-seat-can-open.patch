@@ -1,0 +1,37 @@
+Upstream-Status: Inappropriate [test tooling: the seat's voice measurements
+need to name a server and a voice channel to join without a hand on the mouse]
+diff --git a/src/automation.rs b/src/automation.rs
+--- a/src/automation.rs
++++ b/src/automation.rs
+@@ -24,6 +24,8 @@
+ //! {"cmd":"size"}
+ //! {"cmd":"minimize_to_tray"}                 same as the title bar button
+ //! {"cmd":"restore"}                          same as clicking the tray icon
++//! {"cmd":"guilds"}                           the servers this account has, id and name
++//! {"cmd":"channels"}                          the open server's channels: name, category, voice
+ //! {"cmd":"open_guild","name":"Server"}       select a server by exact name
+ //! {"cmd":"open_channel","name":"general"}    select a channel of the open server by exact
+ //!                                            name (a voice channel joins it); errors if absent
+@@ -346,6 +348,22 @@
+             ui.invoke_popout_stream_window(uid.into(), "".into());
+             Ok(json!({ "ok": true }))
+         }
++        "guilds" => Ok(json!({
++            "ok": true,
++            "guilds": ui.get_guilds().iter().map(|g| json!({
++                "id": g.id.to_string(),
++                "name": g.name.to_string(),
++            })).collect::<Vec<_>>(),
++        })),
++        "channels" => Ok(json!({
++            "ok": true,
++            "channels": ui.get_channels().iter().map(|c| json!({
++                "id": c.id.to_string(),
++                "name": c.name.to_string(),
++                "is_category": c.is_category,
++                "is_voice": c.is_voice,
++            })).collect::<Vec<_>>(),
++        })),
+         "open_guild" => {
+             let name = cmd["name"].as_str().ok_or("missing \"name\"")?;
+             let guild = ui.get_guilds().iter().find(|g| g.name == name).ok_or(format!("no server named {name}"))?;

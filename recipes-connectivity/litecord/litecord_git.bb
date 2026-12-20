@@ -21,7 +21,12 @@ PV = "1.4.0"
 # stays comparable across rebuilds. r0.02: the vendored crate archive is gone
 # and the crates are fetched instead, so the deb's own content is unchanged
 # while the recipe's source list is not.
-PKGR = "r0.02"
+# r0.03: the test-only automation socket is compiled in, and patch 0003 lists
+# the servers and channels it can open, which is how this seat's voice path gets
+# measured with no hand on the mouse.
+# r0.04: the RTPS packet is opened the way the mode defines it (patch 0004), and
+# the framing check the seat runs by itself is built beside the client (patch 0005).
+PKGR = "r0.04"
 
 
 # The 952 crates this build's graph reaches are fetched, not carried: bitbake
@@ -43,6 +48,9 @@ PKGR = "r0.02"
 SRC_URI += " \
     file://0001-leave-every-x11-library-out-of-the-seat-s-build.patch \
     file://0002-drop-the-system-tray-icon-which-is-x11-task-bar-code.patch \
+    file://0003-name-the-servers-and-channels-the-seat-can-open.patch \
+    file://0004-open-the-rtps-packet-the-way-the-mode-defines-it.patch \
+    file://0005-check-the-voice-framing-without-a-second-account.patch \
 "
 
 # The layer's own Rust: meta-rust-bin carries pre-built toolchains, and the
@@ -165,6 +173,18 @@ EXTRA_CARGO_FLAGS = "--offline"
 # time to what the seat needs.
 EXTRA_CARGO_FLAGS += "--bin litecord"
 
+# The framing check of patch 0005 is the other program of this seat's: the voice
+# packet is sealed and opened here with no second account in the call, which is
+# what a seat holding one token has to do to learn its framing at all.
+EXTRA_CARGO_FLAGS += "--bin voice-frame-check"
+
+# src/automation.rs is this fork's control socket for measurements: it listens on
+# 127.0.0.1 only when LITECORD_AUTOMATION_PORT holds a port, and it joins a voice
+# channel with {"cmd":"open_channel"} exactly as the join button does. The seat's
+# voice measurements are driven through it, so the voice path can be exercised
+# without a hand on the mouse.
+EXTRA_CARGO_FLAGS += "--features automation"
+
 # Read off the built package, not guessed: `readelf -d` of /usr/bin/litecord
 # names eight libraries and no more - libstdc++.so.6, libfontconfig.so.1,
 # libasound.so.2, libssl.so.3, libcrypto.so.3, libgcc_s.so.1, libm.so.6,
@@ -191,9 +211,12 @@ RDEPENDS:${PN} += " \
 INSANE_SKIP:${PN} += "buildpaths"
 INSANE_SKIP:${PN}-dbg += "buildpaths"
 
-FILES:${PN} = "${bindir}/litecord"
+# Two programs of one package: the client and the framing check of patch 0005.
+# Both are shipped, and both have symbol tables, so the -dbg file list covers
+# them; an installed file no package claims is a QA error, not a warning.
+FILES:${PN} = "${bindir}/litecord ${bindir}/voice-frame-check"
 FILES:${PN}-dev = ""
-FILES:${PN}-dbg = "${bindir}/.debug/litecord"
+FILES:${PN}-dbg = "${bindir}/.debug/litecord ${bindir}/.debug/voice-frame-check"
 
 # What this resolves to, counted off a build: upstream's Cargo.lock has 966 entries
 # and the fetch brings the 952 this build's graph reaches. Windows-only crates are

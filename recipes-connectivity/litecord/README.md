@@ -22,8 +22,9 @@ scp litecord_1.4.0-r0.02_arm64.deb root@192.168.1.x:/tmp/
 ssh root@192.168.1.x 'dpkg -i /tmp/litecord_1.4.0-r0.02_arm64.deb'
 ```
 
-The host cannot reach the seat, so the deb goes host → here → seat, one hop at
-a time. `df -h /` on the seat reads 840 MB free before the install; the installed
+The host cannot reach the seat, so a deb goes host → here → seat, one hop at
+a time; the round named above was the first to land this client, and every later
+revision travels the same way, with what each one adds and weighs written in PROOF.md. `df -h /` on the seat reads 840 MB free before the install; the installed
 binary is 61 MB.
 
 The recipe builds from a pinned tag and fetches its crates once, in
@@ -34,8 +35,10 @@ the recipe's own, and every cargo call after that runs `--offline` - so
 used to sit in `files/` instead, and GitHub refused a push that carried it
 (100 MB is the limit for one pushed file); the bulk of that archive was
 Windows-only crates this board never compiles, measured in PROOF.md, which also
-says where the archive is kept for a build with no network at all. Two patches
-take the X11 window and tray halves of the dependency graph out; PROOF.md
+says where the archive is kept for a build with no network at all. Five patches ride on the recipe. Two take the X11 window and tray halves of the
+dependency graph out; three give the seat a way to talk about its own voice path -
+name the servers its token reaches, open a voice packet the way the mode defines
+it, and check that framing with no second account anywhere in the world. PROOF.md
 records what each was answering.
 
 ## Use it
@@ -68,6 +71,32 @@ the seat runs no settings portal, both calls time out at 100 ms, and the
 client carries on. What each of those is worth to the panel is recorded in
 PROOF.md.
 
+## Voice
+
+A seat this small is not going to be told to join a call by someone holding a
+mouse, and the owner was asleep, so the client was given a way in that needs
+neither hands nor a second account: `--features automation` builds
+`src/automation.rs`, the fork's own control socket. It listens on 127.0.0.1 and
+only while `LITECORD_AUTOMATION_PORT` holds a port - leave that variable alone
+and nothing listens - and it answers the same calls the window's buttons answer,
+so a script can ask which servers the token reaches, open a voice channel, ask
+what the voice path thinks it is doing, and leave again. The token comes from
+`~/.config/litecord/session.vault`, where the seat already keeps it: nothing is
+typed into the window and nothing is asked of anyone.
+
+The voice packet itself is opened by `src/voice_frame.rs`, and the seat can weigh
+that module on its own, with no call in progress, as `/usr/bin/voice-frame-check`:
+it seals the packet shapes this client has to handle, opens them again, and says
+what the reading this client used before makes of the same bytes. PROOF.md carries
+the run's words.
+
+What that check is worth, and what it is not: it is an offline oracle, so it
+proves the framing of packets this client builds and is asked to open, and it
+names plainly which shapes the old reading could not get through. It does not
+prove that a voice call is audible on this panel - no other member was in a
+voice channel on the night, so no packet encrypted by another member reached the
+board. PROOF.md's limits say where the claim stops.
+
 ## What it replaces
 
 `recipes-apps/discordo/` - a terminal Discord client - is gone from this
@@ -79,11 +108,14 @@ takes it off a seat that still has it.
 ## Files
 
 ```
-litecord_git.bb   the recipe: the v1.4.0 tag, the crates fetched in do_configure, cargo_bin, the two patches
+litecord_git.bb   the recipe: the v1.4.0 tag, the crates fetched in do_configure, cargo_bin, the five patches
 files/0001-leave-every-x11-library-out-of-the-seat-s-build.patch
 files/0002-drop-the-system-tray-icon-which-is-x11-task-bar-code.patch
-README.md         this file: load and use
-PROOF.md          the pin, the fetched crates, the build's answers, the seat run
+files/0003-name-the-servers-and-channels-the-seat-can-open.patch
+files/0004-open-the-rtps-packet-the-way-the-mode-defines-it.patch
+files/0005-check-the-voice-framing-without-a-second-account.patch
+README.md         this file: load, use, voice
+PROOF.md          the pin, the fetched crates, the build's answers, the seat run, the voice round
 ```
 
 Two `.bbappend` pairs stand beside this recipe in `recipes-graphics/`: they

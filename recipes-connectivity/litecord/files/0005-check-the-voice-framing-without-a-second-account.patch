@@ -1,0 +1,201 @@
+Upstream-Status: Inappropriate [test tooling: the seat has one account, so a
+second participant cannot be asked to join a call; this check needs none. See
+PROOF.md for what it measured.]
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -62,6 +62,10 @@
+ [[bin]]
+ name = "litecord"
+ path = "src/main.rs"
++
++[[bin]]
++name = "voice-frame-check"
++path = "src/voice_frame_check.rs"
+ 
+ [[bin]]
+ name = "test_nvenc"
+--- a/src/voice_frame_check.rs
++++ b/src/voice_frame_check.rs
+@@ -0,0 +1,182 @@
++//! Voice-framing check: the seat's own `aead_aes256_gcm_rtpsize` packets, sealed
++//! and opened with no voice call in progress and no second account in the world.
++//!
++//! Run it on the seat (`voice-frame-check`): it writes what the three packets
++//! this client has to handle look like, whether this client opens them, and what
++//! the reading it used before makes of them. Nothing here needs Discord, a token
++//! or another participant: the packets are built from what
++//! [the payload format](https://daveprotocol.com/#payload-format) and the mode
++//! define, and the tag is what says whether a reading was the one meant.
++
++use aes_gcm::{Aes256Gcm, Nonce};
++use aes_gcm::aead::{Aead, KeyInit, Payload};
++
++mod voice_frame;
++
++/// A DAVE media frame: the interleaved frame, its truncated AES128-GCM tag, the
++/// ULEB128 nonce, the size of that footer, and the marker last.
++const DAVE_FRAME: [u8; 21] = [
++    0xF8u8, 0xFFu8, 0xFEu8, 0x2Cu8, 0x01u8, 0x03u8, 0x07u8, 0x11u8,
++    0xA1u8, 0xB2u8, 0xC3u8, 0xD4u8, 0xE5u8, 0x06u8, 0x17u8, 0x28u8,
++    0x04u8, 0x00u8,
++    0x0Du8,
++    0xFAu8, 0xFAu8,
++];
++
++/// The header this seat already sends: RTP version 2, payload type 120, a sequence
++/// number, a timestamp, an SSRC, and no padding or extension block promised.
++const PLAIN_HEADER: [u8; 12] = [
++    0x80u8, 0x78u8,
++    0x00u8, 0x21u8,
++    0x12u8, 0x34u8, 0x56u8, 0x78u8,
++    0x1Du8, 0x6Bu8, 0x0Eu8, 0xDEu8,
++];
++
++/// The same header with the padding bit promised, and with the extension bit
++/// promised plus a two-word extension block. The block's length word sits where
++/// this client measures it: two bytes into the block.
++const PADDED_HEADER: [u8; 12] = [
++    0xA0u8, 0x78u8,
++    0x00u8, 0x21u8,
++    0x12u8, 0x34u8, 0x56u8, 0x78u8,
++    0x1Du8, 0x6Bu8, 0x0Eu8, 0xDEu8,
++];
++
++const EXT_HEADER: [u8; 20] = [
++    0x90u8, 0x78u8,
++    0x00u8, 0x21u8,
++    0x12u8, 0x34u8, 0x56u8, 0x78u8,
++    0x1Du8, 0x6Bu8, 0x0Eu8, 0xDEu8,
++    0x64u8, 0x01u8, 0x00u8, 0x02u8,
++    0x00u8, 0x00u8, 0x00u8, 0x00u8,
++];
++
++const KEY: [u8; 32] = [0x5Au8; 32];
++const COUNTER: u32 = 0x0000_0102u32;
++
++/// What this client's receive path made of a packet before: the widths of the
++/// header it tried, the place it cut the ciphertext, and whether that ever
++/// authenticated. Spelled out here from the same arithmetic, so a change to the
++/// receive path cannot drift away from what is measured here.
++fn old_reading(cipher: &Aes256Gcm, pkt: &[u8]) -> (bool, bool, usize) {
++    let len = pkt.len();
++    let cc = (pkt[0] as usize) & 0x0F;
++    let has_padding = (pkt[0] & 0x20) != 0;
++    let has_ext = (pkt[0] & 0x10) != 0;
++    let base_header_len = 12 + 4 * cc;
++
++    let ext_len_words = if has_ext && len >= base_header_len + 4 {
++        u16::from_be_bytes([pkt[base_header_len + 2], pkt[base_header_len + 3]]) as usize
++    } else {
++        0
++    };
++    let ext_bytes_len = ext_len_words * 4;
++
++    // The P bit's count, read off the wire before anything is open.
++    let padding_len = if has_padding && len > 5 {
++        pkt[len - 5] as usize
++    } else {
++        0
++    };
++    let ciphertext_end = if len >= 4 + padding_len && len - 4 - padding_len > base_header_len {
++        len - 4 - padding_len
++    } else {
++        len - 4
++    };
++
++    let mut widths: Vec<usize> = Vec::new();
++    if has_ext {
++        widths.push(base_header_len + 4);
++        widths.push(base_header_len + 4 + ext_bytes_len);
++        widths.push(base_header_len);
++    } else {
++        widths.push(base_header_len);
++    }
++
++    let nonce_bytes_rx: [u8; 4] = [pkt[len - 4], pkt[len - 3], pkt[len - 2], pkt[len - 1]];
++    let nonce_u32_le = u32::from_le_bytes(nonce_bytes_rx);
++    let nonce_u32_be = u32::from_be_bytes(nonce_bytes_rx);
++
++    let mut nonce_candidates: [[u8; 12]; 6] = [[0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12]];
++    nonce_candidates[0][0..4].copy_from_slice(&nonce_bytes_rx);
++    nonce_candidates[1][8..12].copy_from_slice(&nonce_bytes_rx);
++    nonce_candidates[2][0..4].copy_from_slice(&nonce_u32_le.to_be_bytes());
++    nonce_candidates[3][8..12].copy_from_slice(&nonce_u32_le.to_be_bytes());
++    nonce_candidates[4][0..4].copy_from_slice(&nonce_u32_be.to_le_bytes());
++    nonce_candidates[5][8..12].copy_from_slice(&nonce_u32_be.to_le_bytes());
++
++    for i in 0..widths.len() {
++        let test_aad_len = widths[i];
++        if test_aad_len >= ciphertext_end {
++            continue;
++        }
++        let header = &pkt[..test_aad_len];
++        let ciphertext = &pkt[test_aad_len..ciphertext_end];
++        for nonce_cand in &nonce_candidates {
++            let payload = Payload { msg: ciphertext, aad: header };
++            if let Ok(plain) = cipher.decrypt(Nonce::from_slice(nonce_cand), payload) {
++                // What the client then asked itself about the plaintext, the
++                // marker at its end, after skipping the extension block it guessed
++                // the plaintext began with.
++                let skip = if ext_bytes_len <= plain.len() { ext_bytes_len } else { 0 };
++                let tail = &plain[skip..];
++                let magic = tail.len() >= 2 && tail[tail.len() - 2] == 0xFA && tail[tail.len() - 1] == 0xFA;
++                return (true, magic, ciphertext_end);
++            }
++        }
++    }
++
++    (false, false, ciphertext_end)
++}
++
++/// Seals a packet the way the seat's own send path does, opens it here, and says
++/// what both readings make of it.
++fn report(cipher: &Aes256Gcm, named: &str, header: &[u8], padding_bytes: usize) -> (usize, usize) {
++    let packet = voice_frame::transport_seal(cipher, header, &DAVE_FRAME, padding_bytes, COUNTER);
++    println!("{}: {} bytes, header {} bytes, DAVE frame {} bytes, padding {} bytes",
++        named, packet.len(), header.len(), DAVE_FRAME.len(), padding_bytes);
++
++    let opened = voice_frame::transport_open(cipher, &packet[..]);
++    if opened.is_none() {
++        println!("  not opened here");
++        return (0usize, 0usize);
++    }
++    let opened = opened.unwrap();
++    let whole: bool = opened.frame == DAVE_FRAME.to_vec();
++    let right_width: bool = opened.header_len == header.len();
++    println!("  opened: header_len={}, plaintext {} bytes, DAVE frame {} bytes whole: {}, width the sender used: {}",
++        opened.header_len, opened.plain.len(), opened.frame.len(),
++        if whole { "yes" } else { "no" },
++        if right_width { "yes" } else { "no" });
++
++    let old = old_reading(cipher, &packet[..]);
++    println!("  the reading this client used before: cut the ciphertext at {}, opened: {}, called DAVE media: {}",
++        old.2, if old.0 { "yes" } else { "no" }, if old.1 { "yes" } else { "no" });
++    if pkt_padding_note(&packet[..], padding_bytes) {
++        println!("  note: the byte it took for the padding count sits at offset {}, inside the 16-byte tag", packet.len() - 5);
++    }
++    (1usize, if old.1 { 1usize } else { 0usize })
++}
++
++/// True when the padding bit is promised on a packet that carries padding, which
++/// is the case where the byte four before the suffix is a byte of the tag.
++fn pkt_padding_note(packet: &[u8], padding_bytes: usize) -> bool {
++    (packet[0] & 0x20) != 0 && padding_bytes > 0
++}
++
++fn main() {
++    let cipher = Aes256Gcm::new_from_slice(&KEY).unwrap();
++
++    // The shape this seat already puts on the wire, so the fix cannot regress it.
++    let own = report(&cipher, "packet the shape this seat sends", &PLAIN_HEADER, 0);
++    // The P bit promised: the padding belongs to the plaintext, behind the frame.
++    let padded = report(&cipher, "packet with the padding bit promised", &PADDED_HEADER, 7);
++    // The X bit promised: the header ends where the extension block ends, a width
++    // that is nowhere on the wire to read off.
++    let ext = report(&cipher, "packet with an extension block of two words", &EXT_HEADER, 0);
++
++    let opened_here: usize = own.0 + padded.0 + ext.0;
++    let opened_old: usize = own.1 + padded.1 + ext.1;
++    println!("summary: 3 packets sealed and opened here, {} opened by this client now, {} that the reading it used before both opened and called DAVE media",
++        opened_here, opened_old);
++}

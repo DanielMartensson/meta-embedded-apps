@@ -1,0 +1,391 @@
+Upstream-Status: Inappropriate [Litecord is forked here: this seat's voice
+path could not open a packet whose P bit was set, which is what the DAVE
+mode puts on the wire, so it heard no voice. See PROOF.md for the measurement.]
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -11,6 +11,8 @@
+ pub mod screen_capture;
+ pub mod native_video;
+ 
++mod voice_frame;
++
+ slint::include_modules!();
+ 
+ pub use auth::*;
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -11,6 +11,8 @@
+ pub mod encoder;
+ pub mod screen_capture;
+ pub mod native_video;
++
++mod voice_frame;
+ #[cfg(feature = "automation")]
+ mod automation;
+ 
+--- a/src/gateway/voice.rs
++++ b/src/gateway/voice.rs
+@@ -569,92 +569,40 @@
+                                                                 };
+                                                                 let ext_bytes_len = ext_len_words * 4;
+ 
+-                                                                // rtpsize nonce: last 4 bytes of packet, padding byte before nonce if P bit set
+-                                                                let has_padding = (pkt[0] & 0x20) != 0;
+-                                                                let padding_len = if has_padding && len > 5 {
+-                                                                    pkt[len - 5] as usize
+-                                                                } else {
+-                                                                    0
+-                                                                };
+-
+-                                                                let ciphertext_end = if len >= 4 + padding_len && len - 4 - padding_len > base_header_len {
+-                                                                    len - 4 - padding_len
+-                                                                } else {
+-                                                                    len - 4
+-                                                                };
+-
+-                                                                if ciphertext_end <= base_header_len { continue; }
+-
+-                                                                let nonce_bytes_rx: [u8; 4] = [pkt[len-4], pkt[len-3], pkt[len-2], pkt[len-1]];
+-                                                                let nonce_u32_le = u32::from_le_bytes(nonce_bytes_rx);
+-                                                                let nonce_u32_be = u32::from_be_bytes(nonce_bytes_rx);
+-
+-                                                                let mut n1 = [0u8; 12]; n1[0..4].copy_from_slice(&nonce_bytes_rx);
+-                                                                let mut n2 = [0u8; 12]; n2[8..12].copy_from_slice(&nonce_bytes_rx);
+-                                                                let mut n3 = [0u8; 12]; n3[0..4].copy_from_slice(&nonce_u32_le.to_be_bytes());
+-                                                                let mut n4 = [0u8; 12]; n4[8..12].copy_from_slice(&nonce_u32_le.to_be_bytes());
+-                                                                let mut n5 = [0u8; 12]; n5[0..4].copy_from_slice(&nonce_u32_be.to_le_bytes());
+-                                                                let mut n6 = [0u8; 12]; n6[8..12].copy_from_slice(&nonce_u32_be.to_le_bytes());
+-
+-                                                                let nonce_candidates = [&n1, &n2, &n3, &n4, &n5, &n6];
+-
++                                                                // The P bit's padding belongs to the plaintext, not to the packet: it sits behind
++                                                                // the media frame, inside the ciphertext, so its length is only readable after
++                                                                // opening - before opening, the byte that far in is a byte of the GCM tag, and
++                                                                // cutting the ciphertext where it says shortens the ciphertext, moves the tag, and
++                                                                // the packet fails its tag before DAVE ever sees it. See
++                                                                // [the payload format](https://daveprotocol.com/#payload-format) for what the
++                                                                // frame's own tail carries instead. Where the header ends is nowhere on the wire
++                                                                // either, so the widths this client's packets are built with are tried and the tag
++                                                                // says which one was meant.
+                                                                 let key_opt = secret_key_rx.lock().unwrap().clone();
+                                                                 if let Some(key_bytes) = key_opt {
+                                                                     if let Ok(cipher) = Aes256Gcm::new_from_slice(&key_bytes) {
+-                                                                        let candidates: &[(usize, usize)] = if has_ext {
+-                                                                            &[
+-                                                                                (base_header_len + 4, ext_bytes_len),
+-                                                                                (base_header_len + 4 + ext_bytes_len, 0),
+-                                                                                (base_header_len, ext_bytes_len + 4),
+-                                                                                (base_header_len, 0),
+-                                                                            ]
+-                                                                        } else {
+-                                                                            &[(base_header_len, 0)]
+-                                                                        };
+-
+-                                                                        let mut decrypted_opt: Option<(Vec<u8>, usize)> = None;
+-
+-                                                                        'try_decrypt: for &(test_aad_len, test_ext_len) in candidates {
+-                                                                            if test_aad_len >= ciphertext_end { continue; }
+-                                                                            let header = &pkt[..test_aad_len];
+-                                                                            let ciphertext = &pkt[test_aad_len..ciphertext_end];
+-
+-                                                                            for &nonce_cand in &nonce_candidates {
+-                                                                                let payload = aes_gcm::aead::Payload { msg: ciphertext, aad: header };
+-                                                                                if let Ok(dec) = cipher.decrypt(Nonce::from_slice(nonce_cand), payload) {
+-                                                                                    if dec.len() >= test_ext_len {
+-                                                                                        decrypted_opt = Some((dec, test_ext_len));
+-                                                                                        break 'try_decrypt;
+-                                                                                    }
+-                                                                                }
++                                                                        let opened = crate::voice_frame::transport_open(&cipher, &pkt[..]);
++                                                                        if opened.is_none() {
++                                                                            decrypt_err_cnt += 1;
++                                                                            if decrypt_err_cnt % 50 == 1 {
++                                                                                warn!("Descriptografia AES-GCM falhou para SSRC {}: len={} has_ext={} cc={} base_len={} ext_words={} bytes={:?}",
++                                                                                    ssrc_recv, len, has_ext, cc, base_header_len, ext_len_words, &pkt[..16.min(len)]);
+                                                                             }
++                                                                            continue;
+                                                                         }
+-
+-                                                                        let (decrypted_raw, ext_skip) = match decrypted_opt {
+-                                                                            Some(res) => {
+-                                                                                static LOGGED_SUCCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-                                                                                if !LOGGED_SUCCESS.swap(true, std::sync::atomic::Ordering::Relaxed) {
+-                                                                                    info!("🎉 Descriptografia AES-GCM BEM-SUCEDIDA para SSRC {}! ext_skip={} bytes", ssrc_recv, res.1);
+-                                                                                }
+-                                                                                res
+-                                                                            },
+-                                                                            None => {
+-                                                                                decrypt_err_cnt += 1;
+-                                                                                if decrypt_err_cnt % 50 == 1 {
+-                                                                                    warn!("Descriptografia AES-GCM falhou para SSRC {}: len={} has_ext={} cc={} base_len={} ext_words={} header={:02X?} nonce={:02X?}",
+-                                                                                        ssrc_recv, len, has_ext, cc, base_header_len, ext_len_words, &pkt[..16.min(len)], nonce_bytes_rx);
+-                                                                                }
+-                                                                                continue;
+-                                                                            }
+-                                                                        };
+-
+-                                                                        if decrypted_raw.len() < ext_skip { continue; }
+-                                                                        let transport_payload = &decrypted_raw[ext_skip..];
++                                                                        let opened = opened.unwrap();
++                                                                        static LOGGED_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++                                                                        if !LOGGED_FRAME.swap(true, std::sync::atomic::Ordering::Relaxed) {
++                                                                            info!("Descriptografia AES-GCM BEM-SUCEDIDA para SSRC {}: header={} bytes, DAVE frame={} bytes",
++                                                                                ssrc_recv, opened.header_len, opened.frame.len());
++                                                                        }
++                                                                        let transport_payload: &[u8] = if opened.dave { &opened.frame[..] } else { &opened.plain[..] };
++                                                                
+ 
+                                                                         let user_id_opt = ssrc_to_userid_rx.lock().unwrap().get(&ssrc_recv).copied();
+                                                                         let sender_user_id = user_id_opt.unwrap_or(ssrc_recv as u64);
+ 
+-                                                                        let has_dave_magic = transport_payload.len() >= 4 && transport_payload.ends_with(&[0xFA, 0xFA]);
++                                                                        let has_dave_magic = opened.dave;
+                                                                         let mut start_over = false;
+                                                                         let (opus_data, can_decode) = {
+                                                                             let mut sess = dave_session_rx.lock().unwrap();
+--- a/src/voice_frame.rs
++++ b/src/voice_frame.rs
+@@ -0,0 +1,243 @@
++//! The transport layer of a voice packet: the mode the voice gateway named in
++//! `select_protocol_ack` (`aead_aes256_gcm_rtpsize`), and the DAVE frame inside it.
++//!
++//! ```text
++//! RTP header      12 bytes, plus 4 per CC count, plus the block the X bit counts
++//! ciphertext      AES-256-GCM of the media frame, its tag appended, the header
++//!                 above authenticated as the additional data
++//! rtpsize suffix  the 4-byte nonce counter this packet carries, last
++//! ```
++//!
++//! The padding the P bit promises belongs to the *plaintext*: it sits behind the
++//! media frame, inside the ciphertext, so its length is only readable after the
++//! packet is open - before opening, the byte that far in is a byte of the GCM tag.
++//! Cutting the ciphertext where that byte says shortens the ciphertext, moves the
++//! tag, and the packet fails its tag before DAVE ever sees it. So the ciphertext runs
++//! to the suffix here, and the tag is what says which header width the sender meant.
++//!
++//! The DAVE frame inside the plaintext is found by its
++//! [magic marker](https://daveprotocol.com/#magic-marker) - the two bytes 0xFA 0xFA
++//! at the very end of the frame - and confirmed by the
++//! [protocol supplemental size](https://daveprotocol.com/#payload-format) byte in
++//! front of it, which counts the frame's own footer: the truncated AES128-GCM tag,
++//! the ULEB128 nonce, the unencrypted range pairs, that byte and the marker. Nothing
++//! else on the packet says where a frame begins, and plaintext with no marker at all
++//! is media the gateway sent after
++//! [a downgrade to transport-only encryption](https://daveprotocol.com/#downgrade-to-transport-only-encryption),
++//! which a client plays as it is.
++
++use aes_gcm::{
++    aead::{Aead, Payload},
++    Aes256Gcm, Nonce
++};
++
++/// The two bytes at the end of every DAVE frame.
++const DAVE_MARKER: [u8; 2] = [0xFAu8, 0xFAu8];
++/// The shortest footer a DAVE frame can have: its truncated tag, the size byte,
++/// the marker.
++const DAVE_FOOTER_BYTES: usize = 8 + 1 + 2;
++/// The RTP header byte holding the padding bit, and the one holding the ext bit.
++const RTP_PADDING_BIT: u8 = 0x20;
++const RTP_EXT_BIT: u8 = 0x10;
++
++/// Readings that mean the same thing are asked once, and zero is never a length
++/// worth asking about.
++fn unique(values: &[usize]) -> Vec<usize> {
++    let mut out: Vec<usize> = Vec::new();
++    for i in 0..values.len() {
++        let value = values[i];
++        if value > 0 && !out.iter().any(|seen| *seen == value) {
++            out.push(value);
++        }
++    }
++    out
++}
++
++/// What a packet turned out to be: the plaintext, the DAVE frame in it if there is
++/// one, and which header width authenticated, so the caller can say what the
++/// packet was shaped like when it has to complain about it.
++pub struct Opened {
++    pub plain: Vec<u8>,
++    pub frame: Vec<u8>,
++    pub header_len: usize,
++    pub dave: bool,
++}
++
++/// The plaintext of a received packet, and the DAVE frame inside it.
++///
++/// Where the header ends is nowhere on the wire: the X bit counts a block the CC
++/// count does not cover, and the 4-byte suffix only says where the packet ends. So
++/// the widths a packet of this mode is built with are tried, and the tag says which
++/// one was meant. The nonce is made from the suffix in six readings, because this
++/// client writes the counter big-endian at the head of the nonce while other
++/// implementations put it at the tail, and little-endian at either end.
++pub fn transport_open(cipher: &Aes256Gcm, pkt: &[u8]) -> Option<Opened> {
++    if pkt.len() < 12 {
++        return None;
++    }
++
++    let len = pkt.len();
++    let cc = (pkt[0] as usize) & 0x0F;
++    let has_padding = (pkt[0] & RTP_PADDING_BIT) != 0;
++    let has_ext = (pkt[0] & RTP_EXT_BIT) != 0;
++    let base_header_len = 12 + 4 * cc;
++
++    // The extension block's length is carried in its first element: one reading
++    // puts that word at the head of the block, one two bytes further in, which is
++    // where this client has been measuring it.
++    let ext_len_words = if has_ext && len >= base_header_len + 4 {
++        u16::from_be_bytes([pkt[base_header_len + 2], pkt[base_header_len + 3]]) as usize
++    } else {
++        0
++    };
++    let ext_bytes_len = ext_len_words * 4;
++
++    // The ciphertext runs to the 4-byte suffix, the P bit's padding and all: what
++    // that bit counts is inside the ciphertext, not in front of it.
++    let ciphertext_end = len - 4;
++    if ciphertext_end <= base_header_len {
++        return None;
++    }
++
++    let nonce_bytes_rx: [u8; 4] = [pkt[len - 4], pkt[len - 3], pkt[len - 2], pkt[len - 1]];
++    let nonce_u32_le = u32::from_le_bytes(nonce_bytes_rx);
++    let nonce_u32_be = u32::from_be_bytes(nonce_bytes_rx);
++
++    let mut nonce_candidates: [[u8; 12]; 6] = [[0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12], [0u8; 12]];
++    nonce_candidates[0][0..4].copy_from_slice(&nonce_bytes_rx);
++    nonce_candidates[1][8..12].copy_from_slice(&nonce_bytes_rx);
++    nonce_candidates[2][0..4].copy_from_slice(&nonce_u32_le.to_be_bytes());
++    nonce_candidates[3][8..12].copy_from_slice(&nonce_u32_le.to_be_bytes());
++    nonce_candidates[4][0..4].copy_from_slice(&nonce_u32_be.to_le_bytes());
++    nonce_candidates[5][8..12].copy_from_slice(&nonce_u32_be.to_le_bytes());
++
++    // The header may be the base header alone, may carry the X bit's length word,
++    // may carry the extension block, or both, and the block may be measured either
++    // way: the tag says which of them the sender authenticated.
++    let candidates: Vec<usize> = unique(&[
++        base_header_len,
++        base_header_len + 4,
++        base_header_len + ext_bytes_len,
++        base_header_len + 4 + ext_bytes_len,
++    ]);
++
++    for i in 0..candidates.len() {
++        let header_len = candidates[i];
++        if header_len >= ciphertext_end {
++            continue;
++        }
++        let header = &pkt[..header_len];
++        let ciphertext = &pkt[header_len..ciphertext_end];
++
++        for nonce_cand in &nonce_candidates {
++            let payload = aes_gcm::aead::Payload { msg: ciphertext, aad: header };
++            if let Ok(plain) = cipher.decrypt(Nonce::from_slice(nonce_cand), payload) {
++                let frame: Vec<u8> = find_dave_frame(&plain[..], has_padding, ext_bytes_len);
++                let has_dave: bool = !frame.is_empty();
++                return Some(Opened {
++                    plain: plain,
++                    frame: frame,
++                    header_len: header_len,
++                    dave: has_dave,
++                });
++            }
++        }
++    }
++
++    None
++}
++
++/// The DAVE frame inside a plaintext, empty when the packet carries no DAVE.
++///
++/// A frame ends with the marker, and the byte three from its end says how long its
++/// footer is, which is how a frame that ends short of the plaintext - the P bit's
++/// padding follows it - is told apart from media that is not a frame at all.
++pub fn find_dave_frame(plain: &[u8], has_padding: bool, ext_bytes_len: usize) -> Vec<u8> {
++    if plain.len() < DAVE_MARKER.len() {
++        return Vec::new();
++    }
++
++    // Where a frame can begin: right behind the header, or behind an extension
++    // block that was left out of the header when the plaintext was cut.
++    let mut start_reads: Vec<usize> = Vec::new();
++    start_reads.push(0);
++    if ext_bytes_len > 0 {
++        start_reads.push(ext_bytes_len);
++        start_reads.push(4 + ext_bytes_len);
++    }
++
++    for s in 0..start_reads.len() {
++        let start = start_reads[s];
++        if start >= plain.len() {
++            continue;
++        }
++        let body = &plain[start..];
++
++        // Where a frame can end: at the end of the plaintext, or short of the
++        // padding the P bit counts, that byte counting itself.
++        let cuts: Vec<usize> = if has_padding && !body.is_empty() {
++            let pad = (body[body.len() - 1] as usize).min(body.len());
++            unique(&[body.len(), body.len() - pad])
++        } else {
++            unique(&[body.len()])
++        };
++
++        for c in 0..cuts.len() {
++            let cut = cuts[c];
++            if cut < DAVE_MARKER.len() + 1 || cut > body.len() {
++                continue;
++            }
++            let frame = &body[..cut];
++            if !frame.ends_with(&DAVE_MARKER) {
++                continue;
++            }
++            let suppl = frame[frame.len() - 3] as usize;
++            if suppl < DAVE_FOOTER_BYTES || suppl > frame.len() {
++                continue;
++            }
++            return frame.to_vec();
++        }
++    }
++
++    Vec::new()
++}
++
++/// The other direction: the way this seat's own packets leave.
++///
++/// The header is authenticated as the additional data, the padding the P bit
++/// promises goes at the end of the plaintext and counts itself, and the packet ends
++/// with the 4-byte counter, big-endian, that the nonce is made of - which is the
++/// shape this client already puts on the wire. Kept beside the opener so the two
++/// cannot drift apart.
++pub fn transport_seal(
++    cipher: &Aes256Gcm,
++    header: &[u8],
++    payload: &[u8],
++    padding_bytes: usize,
++    counter: u32
++) -> Vec<u8> {
++    let counter_bytes: [u8; 4] = counter.to_be_bytes();
++    let mut nonce_bytes = [0u8; 12];
++    nonce_bytes[0..4].copy_from_slice(&counter_bytes);
++    let nonce = Nonce::from_slice(&nonce_bytes);
++
++    let mut plain: Vec<u8> = Vec::new();
++    plain.extend_from_slice(payload);
++    if padding_bytes >= 1 {
++        for _ in 1..padding_bytes {
++            plain.push(0u8);
++        }
++        plain.push(padding_bytes as u8);
++    }
++
++    let sealed = cipher.encrypt(nonce, Payload { msg: &plain[..], aad: header });
++    if sealed.is_err() {
++        return Vec::new();
++    }
++
++    let mut packet: Vec<u8> = Vec::new();
++    packet.extend_from_slice(header);
++    packet.extend_from_slice(&sealed.unwrap());
++    packet.extend_from_slice(&counter_bytes);
++    packet
++}
