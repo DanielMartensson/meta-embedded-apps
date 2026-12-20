@@ -38,7 +38,7 @@ runs cargo with `--manifest-path` from the build directory, so a
 | offline after that | every cargo call from `do_configure:append` on runs `--offline`; `cargo fetch --locked --offline` proves every crate the refreshed lock names is already in `CARGO_HOME`, without re-resolving - a fresh resolution would refuse `clipboard-win` 5.4.1, yanked on crates.io |
 | what it used to be | `files/litecord-vendor-1.4.0.tar.gz`, 1.4 GB unpacked, **170 MB** - out of git, because GitHub refused a push carrying it: `File ... is 160 MB; this exceeds GitHub's file size limit of 100 MB` |
 | why it was that big | measured out of the archive: windows-0.54.0 150 MB, windows-0.58.0 122.8M, `windows` 114.3M, winapi-x86_64-pc-windows-gnu 53.3M, winapi-i686-pc-windows-gnu 51.1M, five windows-sys 116.8M between them - crates upstream's manifests name and this target never compiles |
-| where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all | ot binaries |
+| where the archive is kept | `~/scratch/litecord-vendor-1.4.0.tar.gz` on the build host, for a build that must have no network at all |
 
 Every cargo call in the recipe runs `--offline`, so the fetched tree covering
 the patched graph is proved rather than assumed: `cargo fetch --locked --offline`
@@ -327,7 +327,7 @@ Three things that output holds, each checked against the code it copies:
 | deb | `litecord_1.4.0-r0.04_arm64.deb`, 16,058,616 bytes; `-dbg` 131,487,680; `-dev` 1228 |
 | timestamps inside the deb | both programs stamped `2026-11-26 04:12`, the recipe's `SOURCE_DATE_EPOCH` rather than the build's clock |
 | disk after the install | 4.2 GB total, 2.7 GB used, 1.3 GB free, 68% |
-| `dpkg -l | grep -cE "xcb"` | 0: the second program brings nothing xcb-shaped either |
+| `dpkg -l \| grep -cE "xcb"` | 0: the second program brings nothing xcb-shaped either |
 
 ### How that framing got iterated, since bitbake is a slow loop for it
 
