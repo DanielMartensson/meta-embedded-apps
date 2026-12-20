@@ -216,10 +216,11 @@ Three measurements close the question that section leaves open.
 At 02:13 the seat resolved no public name: `https://www.youtube.com/generate_204`
 and `https://www.google.com/generate_204` each ended in `Temporary failure in
 name resolution` after 20 s, its whole routing table was `eth0` to the gateway
-`192.168.1.x` inside `192.168.1.x` (a LAN ping to 192.168.1.x answered in
-74.7 ms, a ping to 8.8.8.8 answered nothing), and the build host failed the same
+the router calls itself, inside the router's own `/24` (a LAN ping to the board
+next door answered in
+74.7 ms, a ping to Google's public DNS answered nothing), and the build host failed the same
 way on `api.github.com`. At 14:07 the same probes answered: `www.youtube.com`
-resolved in 0.0 s to a public address and `https://www.youtube.com/generate_204`
+resolved in 0.0 s to one of YouTube's own addresses and `https://www.youtube.com/generate_204`
 returned **204**, so the plugin's play path could be measured. The paragraphs
 below keep the cut-off numbers because they explain the plugin's own
 `Other.playback_failed` event; the section after them is what the same play does
