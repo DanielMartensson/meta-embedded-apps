@@ -156,3 +156,29 @@ controls, and `kodi.bin` holds no video device. When the film ends, the panel
 app closes itself (`qml: kodi-gst-player: closing the player`) and Kodi wakes
 with its menu restored (`CApplication: the external player is done - the GUI is
 awake again`).
+
+## YouTube without a sign-in: `plugin.video.ytdlp`
+
+`kodi-addons-youtube-ytdlp.bb` builds the add-on package, and the add-on itself
+is `plugin.video.ytdlp`. It is a small Kodi video plugin, not another YouTube API
+client, not a second player, and not a resolver for the film it hands over.
+A search is `yt-dlp --flat-playlist`, so the list comes from yt-dlp's titles,
+ids and thumbnails and the add-on does not ask for the playback formats a search
+does not need. Each film it offers is identified by the plain watch page.
+
+Kodi classifies that address as an internet stream, and the seat's `playercorefactory.xml`
+rule gives it to `/usr/bin/kodi-gst-player` - the same hand-off measured for a
+direct HLS address, an IPTV channel and a Samsung TV Plus channel. The panel app
+names the film from the watch page, resolves it with yt-dlp, and plays the H.264
+HLS rung on the VPU. Nothing in this path asks for an account, an API key, a
+sign-in, a cookie, InputStream.Adaptive or a third-party add-on repository.
+
+Install the add-on beside the others:
+
+    dpkg -i kodi-addons-youtube-ytdlp_1.0-r0.0_all.deb
+
+An audio-only HLS stream's sound branch keeps its fetch inside a bounded queue:
+buffer, byte and time limits stand together. `hlsdemux`'s raw audio fragments do
+not offer a time-sized queue timestamps it can count, so the old time-only ceiling
+left that fetch unbounded; the byte and buffer ceilings give it a real back-
+pressure and keep the demuxer paced with the sound it is asked to play.

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="plugin.video.ytdlp" name="YouTube (yt-dlp)" version="0.1.0" provider-name="meta-embedded-apps">
+    <requires>
+        <import addon="xbmc.python" version="3.0.0"/>
+    </requires>
+    <extension point="xbmc.python.pluginsource" library="default.py">
+        <provides>video</provides>
+    </extension>
+    <extension point="xbmc.addon.metadata">
+        <summary lang="en_GB">Lightweight YouTube browser for the board's own player</summary>
+        <description lang="en_GB">Searches YouTube through yt-dlp and hands the watch page of the chosen film to Kodi. The seat's external-player rule gives that address to kodi-gst-player, which resolves the 1080p60 H.264 HLS stream with yt-dlp and decodes it on the board's VPU. No sign-in, no API key, no InputStream.Adaptive, no software decoding.</description>
+        <platform>all</platform>
+        <license>MIT</license>
+    </extension>
+</addon>

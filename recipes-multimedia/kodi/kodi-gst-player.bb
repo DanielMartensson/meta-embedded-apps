@@ -57,7 +57,12 @@ LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 # them apart: the YouTube plugin address keeps speed and CC, while an IPTV
 # channel address keeps speed in the row but greyed and deaf, and leaves CC
 # available only when that channel actually offers subtitle tracks.
-PKGR = "r0.11"
+# r0.12 bounds the audio-only HLS queue by buffers and bytes as well as time:
+#   hlsdemux emits the raw ADTS segments without usable timestamps, so the
+#   time-only queue never filled, the demuxer raced through the playlist at
+#   network speed and the player grew until memory ran out about a hundred
+#   seconds into playback.
+PKGR = "r0.12"
 
 SECTION = "graphics"
 

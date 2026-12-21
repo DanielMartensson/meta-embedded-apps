@@ -771,3 +771,104 @@ Kodi also leaves cleanly on SIGTERM; the 16:26 check logged:
     2026-12-19 16:26:51.432 T:13215 info <general>: Exiting the application...
 
 and the process was gone right away (`kodi gone after 0s: yes`).
+
+## The lightweight YouTube add-on, the ~100 s freeze, and the audio-queue ceiling
+
+### The add-on's path
+
+The round used both new packages on the seat:
+
+    kodi-gst-player             1.0-r0.12 arm64
+    kodi-addons-youtube-ytdlp   1.0-r0.0 all
+
+The JSON-RPC round asked `plugin://plugin.video.ytdlp/?action=play&v=JYTz91pJGbo`.
+The RPC began answering 3.0s in and `Player.Open` answered `OK`;
+`Player.GetActivePlayers` returned `playerid 0`, `playertype external`, `type video`.
+Kodi logged the add-on's hand-off and the external-player rule's hand-off:
+
+    [plugin.video.ytdlp] handing watch page of JYTz91pJGbo to Kodi
+    ExecuteAppLinux: "/usr/bin/kodi-gst-player" "https://www.youtube.com/watch?v=JYTz91pJGbo"
+
+The panel app logged:
+
+    resolved 270 m3u8_native 1080p 24 fps
+
+so the add-on did not resolve the film's playback format; it named the watch page,
+Kodi passed it to `kodi-gst-player`, and the panel app resolved the 1080p H.264
+HLS rung. No sign-in, API key, cookie, InputStream.Adaptive or third-party add-on
+repository was involved in that play.
+
+### What went wrong about 100 s into playback
+
+The first round had passed through Kodi, started the panel app, played correctly,
+and begun failing about 100 seconds after the first buffers arrived. Its zones were
+only 57.6 °C, and the guard was below that, so the failure was not heat.
+
+The pre-fix player's own memory was the first answer. In the second pre-fix round,
+the panel app's RSS was 116.3 MB at t=40, reached 163 MB when playback started,
+and 458 MB at t=70: +342 MB in 30 seconds, about 11.4 MB/s. Its CPU during that
+phase was 96.3% of one core, while the same video with `YTGST_NO_AUDIO=1` used
+only the video decoder and its RSS stopped at 154 MB. The board's telemetry
+aborted a later pre-fix round at t=100 on `memavail=338544` with zones 53.0/53.8 °C.
+A little over 100 seconds at that rate is roughly 1.1-1.2 GB added to a board with
+about 1.4 GB available - the freeze path.
+
+The failure was narrowed further before it was fixed:
+
+- `jytz8` localized the growth to the panel app's anonymous RSS, about 12 MB/s.
+  The mapped file bytes stayed at roughly 80 MB, `[heap]` stayed 12.6 MB, and
+  descriptors stayed constant: this was not a file, thread or dmabuf descriptor leak.
+- `YTGST_NO_AUDIO=1` was flat, while `YTGST_DEBUG_FPS=1` kept the video at 24 fps.
+  The fault was in the sound branch, not the VPU video branch.
+- `YTGST_AUDIO_SINK='fakesink name=asink sync=true async=true'` also grew, to the
+  telemetry's 450 MB guard. The sound server was not the source.
+- Standalone GStreamer bisected the source to the audio HLS path. With the player's
+  queue limits (`max-size-buffers=0 max-size-bytes=0 max-size-time=5s`) and the
+  decoder behind it, RSS rose from 252 kB to 173.7 MB in 9s; network received about
+  12.4 MB in that same window, an audio stream far faster than real time.
+  Queue levels during a leak kept reporting a zero start time, and replacing the
+  time-only queue with a byte or buffer limit both stopped the growth and paced
+  `hlsdemux` normally: RSS samples were 63.2, 66.8, 67.4, 67.4 MB... with only
+  2.25 MB received in 10s, most of that the playlist itself.
+
+The fault, in one sentence, is that the audio-only HLS queue had no practical
+ceiling: `hlsdemux`'s raw ADTS fragments do not give GStreamer's time-sized queue
+timestamps it can count, and the byte and buffer ceilings were explicitly zero.
+The demuxer therefore ran ahead of playback, and the memory handed behind it
+accumulated until the board's memory was gone. The fix is `r0.12`:
+
+    max-size-buffers = 512
+    max-size-bytes   = 262144      // 256 KiB, about 15 s of this audio
+    max-size-time    = 5 s
+
+### The fix, over the original 100 s point and five minutes
+
+The 300 second guarded `jytz9` round started Kodi, opened `plugin.video.ytdlp`,
+and let the panel app play `JYTz91pJGbo`. The first video buffer was at wall
+epoch `1797884323`, at telemetry `t=47`; the final sink reports were:
+
+    sound sink 13680 buffers, last pts 0:05:17.625
+    video sink 7680 buffers, last pts 0:05:20.320
+
+That is 7680 video buffers over 320.3s - 24.0 fps - and 13680 AAC buffers over
+317.6s, the expected AAC frame rate. The round ended normally with
+`ROUND_COMPLETE t=301` and telemetry exit 0; no guard aborted.
+
+At the original trouble point, playback +100s (`t=126`), the player was 176.2 MB
+with `MemAvailable` 945.3 MB and the zones 55.1 °C. The round then continued for
+200 more seconds:
+
+    player RSS: 158.0 MB at first buffer, 176.1 MB after 2 min, maximum 179.3 MB
+    system RSS maximum: 635.6 MB
+    minimum MemAvailable: 820.1 MB
+    player CPU during steady playback: 17.5% of one core (13.2-24.6%)
+    kodi.bin CPU during steady playback: 1.1% of one core (0.0-3.1%)
+    steady network receive: 94 kB/s
+    maximum zone during the round: 57.3 °C
+
+After the round killed the process group, the zones were 55.0/55.7 °C and the
+board was still reachable. The important difference is not the temperature: it
+is that the 100-second playback point was passed with 945 MB available, memory
+flat in the 176-179 MB band, video at 24.0 fps, sound paced, and CPU reduced from
+the pre-fix 96% phase to 17.5%.
+

@@ -2512,9 +2512,18 @@ void Player::buildPipeline()
                 // A few seconds of slack ahead of the decoder, so a hiccup in
                 // the audio fetch stays on the audio side instead of reaching
                 // the shared clock - and with it the picture.
+                //
+                // The byte and buffer limits are what actually bound the audio-
+                // only HLS path: hlsdemux hands out the raw ADTS segments
+                // without usable timestamps, so a queue limited only by time
+                // never fills. hlsdemux then fetches the playlist at network
+                // speed and the player grows by ~12 MB/s until the board runs
+                // out of memory (~100 s of playback on this board). 512
+                // buffers/256 KiB is a firm ceiling and still ~15 s of this
+                // audio, well over the 5 s target.
                 g_object_set(aqueue,
-                             "max-size-buffers", guint(0),
-                             "max-size-bytes", guint(0),
+                             "max-size-buffers", guint(512),
+                             "max-size-bytes", guint(256 * 1024),
                              "max-size-time", guint64(5) * GST_SECOND,
                              nullptr);
 
