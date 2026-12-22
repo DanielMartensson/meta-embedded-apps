@@ -8,14 +8,12 @@ BUGTRACKER = "https://github.com/DanielMartensson/YtGst/issues"
 LICENSE = "MIT"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=19b5c44dd600b05d43b5bb78ad0bd491"
 
-SRC_URI = "git://github.com/DanielMartensson/YtGst.git;protocol=https;branch=main"
-SRCREV = "dc8e895f6303b31b00b2a0d10f82bfff91941498"
+SRC_URI = "git://github.com/Watermelon-Wine/YtGst.git;protocol=https;branch=main"
+SRCREV = "dfbce8b435ba13cd0141c2ec59761b62f845471d"
 FILESEXTRAPATHS:prepend := "${THISDIR}/${PN}:"
-# HLS fragments end in zero-payload padding packets; their continuity counter
-# still advances, so tsdemux sees the next fragment's IDR start as a mismatch
-# and drops it. Set the ignore-continuity-counter property added by this
-# layer's GStreamer 1.28.5 backport on the HLS video and audio tsdemux paths.
-SRC_URI += "file://0001-player-ignore-tsdemux-continuity-counter-on-HLS.patch"
+# The pinned YtGst source carries the fixes this layer used to patch:
+# tsdemux's ignore-continuity-counter for HLS chains, a bounded HLS audio
+# queue, and advancing a standalone --watch URL that carries list=<id>.
 
 PV = "0.1+git${SRCPV}"
 # PKGR: the PR-server counter (PRAUTO) resets to r0.0 whenever the recipe
@@ -102,9 +100,14 @@ PV = "0.1+git${SRCPV}"
 # r0.50 turns on tsdemux ignore-continuity-counter for the HLS chains: the
 # zero-payload padding at the end of each YouTube fragment advances the
 # transport counter without payload, and tsdemux dropped the next fragment's
-# IDR frame as a continuity mismatch (the smeared picture). Carried as a small
-# patch on the pinned upstream source; guarded for GStreamer without it.
-PKGR = "r0.50"
+# IDR frame as a continuity mismatch (the smeared picture).
+# r0.51 stops patching YtGst from the layer and pins the Watermelon-Wine
+# fork instead. The fork's main carries the tsdemux continuity fix, bounds the
+# HLS audio queue by buffers and bytes, makes standalone --watch playback
+# follow list=<id> through EOS, separates the audio branch's EOS from the
+# picture's, caps a mix enumeration at 200 entries, and adds YTGST_SEEK and a
+# height line under YTGST_DEBUG_FPS=1 for measured rounds.
+PKGR = "r0.51"
 
 # Qt 6.8 (Quick/Network/Widgets/WaylandCompositor) and GStreamer core + GL
 # library (gstgl); the compositor module is what shows the waylandsink picture
