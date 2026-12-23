@@ -1,0 +1,318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001 +0000
+Subject: [PATCH] build script-fu for the target when cross-compiling
+
+The script-fu plugin, its server and its interpreter sit behind an
+"if not meson.is_cross_build()" guard, so a cross-compiled GIMP installs
+without gimp-script-fu-interpreter-3.0.  The .scm scripts GIMP ships under
+plug-ins carry that binary in their shebang: the core process exits with
+status 1 at start-up, and the UI process waits on a wire that is already
+closed.
+
+Move the guard so that only the Windows resources and the in-build-GIMP
+bookkeeping (the dummy targets and plugin_executables, which exist to run
+the binaries from the build tree) stay native, and build the three
+executables for the target.
+
+Upstream-Status: Pending [needs an upstream fix in GIMP meson: the guard
+Upstream-Status: has been there since 3.0 and this file layout moves each release]
+---
+
+--- a/plug-ins/script-fu/meson.build
++++ b/plug-ins/script-fu/meson.build
+@@ -32,67 +32,68 @@
+ ]
+ plugin_sources = plugin_sourcecode
+ 
++if platform_windows
++  plugin_sources += windows.compile_resources(
++    plugin_rc,
++    args: [
++      rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', plugin_name+'.exe'),
++      rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', plugin_name),
++    ],
++    include_directories: [
++      rootInclude, appInclude,
++    ],
++  )
++
++  #.interp file read by gimp_interpreter_db_load_interp_file in gimpinterpreterdb.c
++  scriptfu_config = configuration_data()
++  scriptfu_config.set('SCRIPTFU_PATH', '')
++  configure_file(
++    input : 'gimp-script-fu-interpreter.interp.in',
++    output: 'gimp-script-fu-interpreter.interp',
++    configuration: scriptfu_config,
++    install: true,
++    install_dir: gimpplugindir / 'interpreters',
++  )
++
++  configure_file(
++    input : 'gimp-script-fu-interpreter.interp.in',
++    output: 'gimp-script-fu-interpreter_win.interp',
++    configuration: scriptfu_config,
++    install: true,
++    install_dir: gimpplugindir / 'interpreters',
++  )
++endif
++
++# Several components use Gtk
++
++# libscriptfu is installed to standard place; no rpath necessary
++
++plugin_exe = executable(plugin_name,
++                        plugin_sources,
++                        dependencies: [
++                          libgimpui_dep,
++                          math,
++                          gi,
++                        ],
++                        c_args: [
++                          '-DG_LOG_DOMAIN="scriptfu"',
++                        ],
++                        include_directories: [
++                          libscriptfuInclude,
++                        ],
++                        link_with : [libscriptfuconsole, libscriptfu ],
++                        win_subsystem: 'windows',
++                        install: true,
++                        install_dir: gimpplugindir / 'plug-ins' / plugin_name)
++
++# Only a native build keeps the in-build-GIMP bookkeeping.
+ if not meson.is_cross_build()
+-  if platform_windows
+-    plugin_sources += windows.compile_resources(
+-      plugin_rc,
+-      args: [
+-        rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', plugin_name+'.exe'),
+-        rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', plugin_name),
+-      ],
+-      include_directories: [
+-        rootInclude, appInclude,
+-      ],
+-    )
+-
+-    #.interp file read by gimp_interpreter_db_load_interp_file in gimpinterpreterdb.c
+-    scriptfu_config = configuration_data()
+-    scriptfu_config.set('SCRIPTFU_PATH', '')
+-    configure_file(
+-      input : 'gimp-script-fu-interpreter.interp.in',
+-      output: 'gimp-script-fu-interpreter.interp',
+-      configuration: scriptfu_config,
+-      install: true,
+-      install_dir: gimpplugindir / 'interpreters',
+-    )
+-
+-    configure_file(
+-      input : 'gimp-script-fu-interpreter.interp.in',
+-      output: 'gimp-script-fu-interpreter_win.interp',
+-      configuration: scriptfu_config,
+-      install: true,
+-      install_dir: gimpplugindir / 'interpreters',
+-    )
+-  endif
+-
+-  # Several components use Gtk
+-
+-  # libscriptfu is installed to standard place; no rpath necessary
+-
+-  plugin_exe = executable(plugin_name,
+-                          plugin_sources,
+-                          dependencies: [
+-                            libgimpui_dep,
+-                            math,
+-                            gi,
+-                          ],
+-                          c_args: [
+-                            '-DG_LOG_DOMAIN="scriptfu"',
+-                          ],
+-                          include_directories: [
+-                            libscriptfuInclude,
+-                          ],
+-                          link_with : [libscriptfuconsole, libscriptfu ],
+-                          win_subsystem: 'windows',
+-                          install: true,
+-                          install_dir: gimpplugindir / 'plug-ins' / plugin_name)
+-
+-  # Ugly trick to add executables to plugin_custom_targets list (see root meson.build)
+-  plugin_custom_targets += custom_target('dummy-' + plugin_name,
+-                input: plugin_exe,
+-                output: 'dummy-' + plugin_name + '.dummy',
+-                command: [python, '-c',
+-                          'open("@OUTPUT@", "w").write("Nice. I was built before calling in-build-gimp.py\\n")'],
+-                build_by_default: true)
+-  plugin_executables += [plugin_exe.full_path()]
++# Ugly trick to add executables to plugin_custom_targets list (see root meson.build)
++plugin_custom_targets += custom_target('dummy-' + plugin_name,
++              input: plugin_exe,
++              output: 'dummy-' + plugin_name + '.dummy',
++              command: [python, '-c',
++                        'open("@OUTPUT@", "w").write("Nice. I was built before calling in-build-gimp.py\\n")'],
++              build_by_default: true)
++plugin_executables += [plugin_exe.full_path()]
+ endif
+
+--- a/plug-ins/script-fu/interpreter/meson.build
++++ b/plug-ins/script-fu/interpreter/meson.build
+@@ -9,45 +9,46 @@
+ ]
+ plugin_sources = plugin_sourcecode
+ 
+-if not meson.is_cross_build()
+-  if platform_windows
+-    plugin_sources += windows.compile_resources(
+-      plugin_rc,
+-      args: [
+-        rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', executable_name+'.exe'),
+-        rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', executable_name),
+-      ],
+-      include_directories: [
+-        rootInclude, appInclude,
+-      ],
+-    )
+-  endif
++if platform_windows
++  plugin_sources += windows.compile_resources(
++    plugin_rc,
++    args: [
++      rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', executable_name+'.exe'),
++      rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', executable_name),
++    ],
++    include_directories: [
++      rootInclude, appInclude,
++    ],
++  )
++endif
+ 
+-  # !!! Installs as a usual binary say to /usr/bin, unlike extension-script-fu
+-  # GIMP queries scripts with shebangs, which invokes gimp-script-fu-interpreter-3.0.
++# !!! Installs as a usual binary say to /usr/bin, unlike extension-script-fu
++# GIMP queries scripts with shebangs, which invokes gimp-script-fu-interpreter-3.0.
+ 
+-  script_fu_interpreter = executable(executable_name,
+-                                     plugin_sources,
+-                                     dependencies: [
+-                                       libgimpui_dep,
+-                                       math,
+-                                     ],
+-                                     c_args: [
+-                                       '-DG_LOG_DOMAIN="scriptfu"',
+-                                     ],
+-                                     include_directories: [
+-                                       scriptfuInclude,
+-                                     ],
+-                                     link_with : libscriptfu,
+-                                     win_subsystem: 'windows',
+-                                     install: true)
++script_fu_interpreter = executable(executable_name,
++                                   plugin_sources,
++                                   dependencies: [
++                                     libgimpui_dep,
++                                     math,
++                                   ],
++                                   c_args: [
++                                     '-DG_LOG_DOMAIN="scriptfu"',
++                                   ],
++                                   include_directories: [
++                                     scriptfuInclude,
++                                   ],
++                                   link_with : libscriptfu,
++                                   win_subsystem: 'windows',
++                                   install: true)
+ 
+-  # Ugly trick to add executables to plugin_custom_targets list (see root meson.build)
+-  plugin_custom_targets += custom_target('dummy-' + plugin_name,
+-              input: plugin_exe,
+-              output: 'dummy-' + plugin_name + '.dummy',
+-              command: [python, '-c',
+-                        'open("@OUTPUT@", "w").write("Nice. I was built before calling in-build-gimp.py\\n")'],
+-              build_by_default: true)
+-  plugin_executables += [plugin_exe.full_path()]
++# Only a native build keeps the in-build-GIMP bookkeeping.
++if not meson.is_cross_build()
++# Ugly trick to add executables to plugin_custom_targets list (see root meson.build)
++plugin_custom_targets += custom_target('dummy-' + plugin_name,
++            input: plugin_exe,
++            output: 'dummy-' + plugin_name + '.dummy',
++            command: [python, '-c',
++                      'open("@OUTPUT@", "w").write("Nice. I was built before calling in-build-gimp.py\\n")'],
++            build_by_default: true)
++plugin_executables += [plugin_exe.full_path()]
+ endif
+
+--- a/plug-ins/script-fu/server/meson.build
++++ b/plug-ins/script-fu/server/meson.build
+@@ -9,41 +9,39 @@
+ ]
+ plugin_sources = plugin_sourcecode
+ 
+-if not meson.is_cross_build()
+-  if platform_windows
+-    plugin_sources += windows.compile_resources(
+-      plugin_rc,
+-      args: [
+-        rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', plugin_name+'.exe'),
+-        rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', plugin_name),
+-      ],
+-      include_directories: [
+-        rootInclude, appInclude,
+-      ],
+-    )
+-  endif
++if platform_windows
++  plugin_sources += windows.compile_resources(
++    plugin_rc,
++    args: [
++      rc_define_flag, rc_define_fmt.format('ORIGINALFILENAME_STR', plugin_name+'.exe'),
++      rc_define_flag, rc_define_fmt.format('INTERNALNAME_STR', plugin_name),
++    ],
++    include_directories: [
++      rootInclude, appInclude,
++    ],
++  )
++endif
+ 
+-  # The differences from the script-fu executable:
+-  #    name and sources
+-  #    also links with winsock
++# The differences from the script-fu executable:
++#    name and sources
++#    also links with winsock
+ 
+-  # Note the server rolls its own log, no need for a different G_LOG_DOMAIN
++# Note the server rolls its own log, no need for a different G_LOG_DOMAIN
+ 
+-  plugin_exe = executable(plugin_name,
+-                          plugin_sources,
+-                          dependencies: [
+-                            libgimpui_dep,
+-                            math,
+-                            winsock,
+-                          ],
+-                          c_args: [
+-                            '-DG_LOG_DOMAIN="scriptfu"',
+-                          ],
+-                          include_directories: [
+-                            scriptfuInclude,
+-                          ],
+-                          link_with : libscriptfu,
+-                          win_subsystem: 'windows',
+-                          install: true,
+-                          install_dir: gimpplugindir / 'plug-ins' / plugin_name)
+-endif
++plugin_exe = executable(plugin_name,
++                        plugin_sources,
++                        dependencies: [
++                          libgimpui_dep,
++                          math,
++                          winsock,
++                        ],
++                        c_args: [
++                          '-DG_LOG_DOMAIN="scriptfu"',
++                        ],
++                        include_directories: [
++                          scriptfuInclude,
++                        ],
++                        link_with : libscriptfu,
++                        win_subsystem: 'windows',
++                        install: true,
++                        install_dir: gimpplugindir / 'plug-ins' / plugin_name)
