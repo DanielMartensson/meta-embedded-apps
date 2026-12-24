@@ -1,0 +1,52 @@
+From a6e8b21b192c58a5cfbb681c53c3b8c59f425913 Mon Sep 17 00:00:00 2001
+From: packaging <packaging@example.invalid>
+Date: Thu, 24 Dec 2026 16:33:49 +0100
+Subject: [PATCH] ocr: leave the build tree out of the model search path
+
+Models::search_dirs pushes CARGO_MANIFEST_DIR joined with ../../assets/models,
+which compiles the path this build host unpacked the source into straight
+into the binary. The packaged CLI carried that path once, and the packaging
+QA test failed the recipe on it:
+
+  QA Issue: File /usr/bin/pdfcraft-cli in package pdfcraft contains
+  reference to TMPDIR [buildpaths]
+
+Nothing is lost by dropping that entry. dirs_beside_exe already adds
+"<exe dir>/../share/pdfcraft/models", which is where upstream's own
+packaging/linux/package.sh stages the models and what /usr/bin/pdfcraft-cli
+resolves to on an installed system, and the PDFCRAFT_MODELS entry above it
+still covers any other place a user keeps them.
+
+Upstream-Status: Inappropriate [packaging: this is the layer's own path hygiene.
+Upstream keeps the source tree's assets/models in the search list for a checkout
+it runs from, and this recipe ships the binary at /usr/bin instead]
+---
+ crates/ocr/src/ocrs.rs | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/crates/ocr/src/ocrs.rs b/crates/ocr/src/ocrs.rs
+index b752a25..a873778 100644
+--- a/crates/ocr/src/ocrs.rs
++++ b/crates/ocr/src/ocrs.rs
+@@ -72,8 +72,8 @@ impl Models {
+         })
+     }
+ 
+-    /// Look for the models: `$PDFCRAFT_MODELS`, then `models/` beside the executable (and
+-    /// `Resources/models` in a macOS bundle), then the source tree's `assets/models/`.
++    /// Look for the models: `$PDFCRAFT_MODELS`, then `models/` beside the executable
++    /// (and `Resources/models` in a macOS bundle, and `<exe dir>/../share/pdfcraft/models`).
+     pub fn find() -> Option<Models> {
+         Self::search_dirs().iter().find_map(|d| Self::in_dir(d))
+     }
+@@ -87,7 +87,6 @@ impl Models {
+         if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+             dirs.extend(Self::dirs_beside_exe(&exe));
+         }
+-        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/models"));
+         dirs
+     }
+ }
+-- 
+2.43.0
+

@@ -2,7 +2,8 @@
 
 Detail file for `recipes-gimp/gimp/gimp_%.bbappend`, its script-fu cross-build
 patch and the splash asset. Everything below was asked of the seat
-(`stm32mp25`, weston 13.0.1, 1920x1080) or of the build host. The build-side
+(`stm32mp25`, 1920x1080 - weston 13.0.1 when these numbers were taken,
+15.0.0 now) or of the build host. The build-side
 reasoning - the x11 gate, the XMU dependency, why only `vector-icons` is kept,
 what the meson guard does to a cross build - is written beside the line that
 answers it in the bbappend and is not repeated here.
@@ -136,3 +137,13 @@ libraries onto a seat that is deliberately X11-free. What is lost is only GIMP's
 optimisation of hiding other processes' windows while its brush cursor is over
 them. The one other line GIMP prints is `set device 'Wayland Pointer' to mode:
 disabled`, an info line about its own pointer device.
+
+Re-asked of the same board now running weston 15.0.0 (`weston 15.0.0-r0.1`,
+`libweston-15-0 15.0.0-r0.0`): that round's `gimp-gui.log` is 759 B, 11 lines,
+and the pair appears twice in it - one for each display shell the run mapped -
+while `/usr/bin/weston` (67 672 B) still answers **0** for both `xdg_foreign`
+and `XDG_FOREIGN`, and `weston-15.0.0.tar.xz`'s own sources answer **0** for
+`xdg_foreign`. So the extension is not something this layer's configuration
+turns off: the compositor this image runs has never had it. GTK's library
+underneath is `libgtk-3.so.0.2420.32` (7 811 304 B), the 3.24.52 the seat
+reports.
