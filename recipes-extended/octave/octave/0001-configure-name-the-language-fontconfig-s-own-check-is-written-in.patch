@@ -1,0 +1,50 @@
+Fontconfig is in the sysroot, and its own check cannot pass as written.
+
+The build's sysroot carries the library and its pkg-config file, and the
+cross compiler links it on its own:
+
+    aarch64-ostl-linux-gcc --sysroot=... /tmp/fc.c -o /tmp/fc.out -lfontconfig   (rc=0)
+
+configure still answers
+
+    checking for fontconfig.h... no
+    checking for fontconfig/fontconfig.h... yes
+    checking for FcInit in -lfontconfig... no
+    configure: WARNING: Fontconfig library not found.  OpenGL graphics will not be fully functional.
+
+because the test it runs for that library is written in C++ and compiled by the
+C compiler, which config.log records:
+
+    conftest.c:638:1: error: unknown type name 'namespace'
+      638 | namespace conftest {
+    configure:101983: $? = 1
+
+Octave's own macro makes the language one of its arguments (m4/acinclude.m4:931
+defines OCTAVE_CHECK_LIB, and its body reads
+    m4_ifnblank([$6], [AC_LANG_PUSH($6)]) ... m4_ifnblank([$6], [AC_LANG_POP($6)])
+)
+and the fontconfig call at configure.ac:1975 passes an empty sixth argument, so
+no language is pushed and the conftest is generated from whatever language the
+script is in at that point. Naming C asks for the language the library is written
+in: FcInit is a C function, the header the check looks for is a C header, and the
+link then works, which puts $FONTCONFIG_LIBS into LIBOCTINTERP_LINK_DEPS
+(configure.ac:3185) and takes the warning out of the log.
+
+Verified by regenerating this hunk from the pristine tarball copy of configure.ac
+and dry-running it against that tree (applies clean); the effect is read from the
+next do_configure log.
+
+Upstream-Status: Pending [Octave's configure.ac: the fontconfig check omits the
+language argument OCTAVE_CHECK_LIB itself asks for]
+
+--- a/configure.ac
++++ b/configure.ac
+@@ -1975,7 +1975,7 @@
+ OCTAVE_CHECK_LIB(fontconfig, fontconfig,
+   [Fontconfig library not found.  OpenGL graphics will not be fully functional.],
+   [fontconfig.h fontconfig/fontconfig.h], [FcInit],
+-  [], [don't use fontconfig library, OpenGL graphics will not be fully functional])
++  [C], [don't use fontconfig library, OpenGL graphics will not be fully functional])
+ 
+ ### GUI/Qt related tests.
+ 

@@ -5,15 +5,18 @@ DESCRIPTION = "PdfCraft is a whole PDF desk in one program: it opens a document 
 tells you what is in it, renders a page to a pixmap, lifts the text out, edits \
 text and stamps and signatures into the page, flattens a form, combines and \
 splits and extracts pages, checks a file for structural damage and audits what \
-a document claims about itself. This recipe builds the headless half of it, \
-`pdfcraft-cli`, whose subcommands are info, render, text, edit, combine, extract, \
-split, check, audit, batch, tools, run, mcp and ui. The workspace's other half, \
-`apps/pdfcraft`, is an eframe/wgpu window with its own wayland client and its own \
-font and colour management, and that is not built here: see the notes under DEPENDS \
-below. The OCR commands want model files at `<binary dir>/../share/pdfcraft/models`; \
-upstream fetches them with `cargo xtask models` - its own package.sh says "the \
-network (the OCR models)" - and this recipe does not, so an OCR run on this board \
-reports that no model is installed instead of inventing one."
+a document claims about itself. Two programs are built, as upstream's own \
+packaging/linux/package.sh builds them (`cargo build --release --locked -p pdfcraft \
+-p pdfcraft-cli`): `pdfcraft-cli`, whose subcommands are info, render, text, edit, \
+combine, extract, split, check, audit, batch, tools, run, mcp and ui, and \
+`pdfcraft`, the eframe/wgpu window - packaged apart, in `${PN}-gui`, because the \
+window is the larger of the two and a seat may want only the desk. The window draws \
+with wgpu and falls back to OpenGL (`glow`), which upstream's own comment records as \
+the path for an old or unusual driver, chosen with PDFCRAFT_RENDERER=gl. The OCR \
+commands want model files at `<binary dir>/../share/pdfcraft/models`; upstream \
+fetches them with `cargo xtask models` - its own package.sh says "the network (the \
+OCR models)" - and this recipe does not, so an OCR run on this board reports that \
+no model is installed instead of inventing one."
 HOMEPAGE = "https://github.com/storytold/pdfcraft"
 BUGTRACKER = "https://github.com/storytold/pdfcraft/issues"
 SECTION = "apps"
@@ -54,10 +57,11 @@ PV = "0.23.1"
 # covers any other place a user keeps the models.
 SRC_URI += "file://0001-leave-the-build-tree-out-of-the-model-search-path.patch"
 
-# PKGR: pinned like every other recipe in this layer. r0.0 is the headless CLI
-# alone on purpose: the GUI workspace member and the OCR models are left out,
-# and both are written down here rather than left to be rediscovered.
-PKGR = "r0.0"
+# PKGR: pinned like every other recipe in this layer. r0.0 was the headless CLI
+# alone; r0.1 adds the window program in its own package, and both the omission
+# of the OCR models and the split are written down here rather than left to be
+# rediscovered.
+PKGR = "r0.1"
 
 # No S here: in this release bitbake.conf already points S at the unpacked
 # source, and writing `S = "${UNPACKDIR}/git"` by hand is now an error at do_unpack
@@ -100,21 +104,67 @@ export CARGO_TARGET_DIR = "${B}"
 export RUST_BACKTRACE = "1"
 
 # Upstream's `[profile.release]` is `lto = "thin"`, `codegen-units = 4`
-# (Cargo.toml:188, chosen so LLVM keeps compiling in parallel), and that leaves
-# this one binary at 63 673 544 B installed - 972 M was left free on a 4.2 G
-# rootfs after it was unpacked, which is worth knowing before the next app is
-# added. Full LTO with a single codegen unit is the cheaper-on-the-seat half of
-# that trade, and it is what a seat pays for once rather than a developer's
-# build loop, so the two profile keys are overridden from the environment here
-# instead of in the manifest: cargo reads them the way it reads its own config.
-export CARGO_PROFILE_RELEASE_LTO = "true"
-export CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1"
+# (Cargo.toml:188, and the comment above it says why: "Give LLVM room to compile
+# in parallel without dropping ThinLTO"). This recipe used to override both keys
+# from the environment to `lto = "true"`, `codegen-units = "1"` because that profile
+# puts the smaller file on the seat: measured on the CLI binary, full LTO with one
+# codegen unit installs 53 820 680 B where upstream's profile installs 63 673 544 B,
+# and the deb follows the same ratio, 16 970 380 B against 18 296 912 B.
+#
+# The override is dropped, and the reason is this build's memory rather than taste.
+# Full LTO with a single codegen unit asks one rustc to hold the whole program -
+# every crate in a 500-crate graph - inside one LLVM unit, and this build host has
+# 16 G of memory with 11 G available and 4 G of swap already nearly full at 14
+# cores. Two deaths were measured, and both appear in the log only as a signal,
+# because an OOM kill is not a compiler message:
+#
+#   with cargo's own default job count (14, the cores it can see, while this build
+#   asks every task for two), the first crate a headless build never reaches died
+#     error: could not compile `craft-ui-patterns` (lib)
+#     process didn't exit successfully: `rustc ... craft_ui_patterns ...`
+#         (signal: 9, SIGKILL: kill)
+#   with cargo capped at one job, which leaves exactly one link running, the
+#   window's own binary is still killed for want of memory - not a crate, the bin:
+#     error: could not compile `pdfcraft` (bin "pdfcraft")
+#     process didn't exit successfully: `rustc --crate-name pdfcraft
+#         --edition=2024 apps/pdfcraft/src/main.rs ... -C lto -C codegen-units=1
+#         ...` (signal: 9, SIGKILL: kill)
+#
+# so the profile goes back to what upstream asks for: `thin`, which merges inside
+# a crate instead of across the whole program, and four codegen units, which keeps
+# each unit small enough for one process. The cost is the size difference above
+# multiplied by two binaries, and that is written down in PROOF.md with the rootfs
+# free space before and after.
+export CARGO_PROFILE_RELEASE_LTO = "thin"
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "4"
 
 # The Rust target triple. Written out rather than assembled from ${TARGET_ARCH}
 # because the toolchain above carries rust-std for exactly this one name, and the
 # check in do_configure then fails loudly instead of cargo quietly falling back
 # to a host build - which would put x86_64 code on this seat.
 RUST_TARGET = "aarch64-unknown-linux-gnu"
+
+# Cargo's default job count is the number of cores it can see on the machine
+# building this - 14 here - while this build asks every task for two
+# (PARALLEL_MAKE = "-j2", BB_NUMBER_THREADS = "2"), and this is the profile where
+# every rustc holds a whole module in memory: full LTO, one codegen unit. Both
+# numbers were learned from the OOM killer rather than guessed, and the log says
+# only the signal, because a kill is not a compiler message:
+#
+#   with cargo's own default, the first crate the headless build never reached died
+#     error: could not compile `craft-ui-patterns` (lib)
+#     process didn't exit successfully: `rustc ... craft_ui_patterns ...`
+#         (signal: 9, SIGKILL: kill)
+#   with two jobs, the link of the CLI - one fat-LTO link per binary, and there are
+#   two binaries now - died the same way, alongside its own window's link:
+#     error: could not compile `pdfcraft-cli` (bin "pdfcraft-cli")
+#     ... -C lto -C codegen-units=1 ... (signal: 9, SIGKILL: kill)
+#
+# so this recipe gives cargo exactly one job at a time. On a machine with more
+# memory than this one's 16 G, with 4 G of swap already full at the time, the cost
+# is wall-clock only; the alternative is a task that dies in the middle of a
+# 500-crate graph.
+CARGO_JOBS = "1"
 
 # Cargo's cc wrapper wants a single compiler binary, while ${CC} here is a
 # compiler plus its flags, so the flags live in wrapper scripts beside the build
@@ -216,20 +266,127 @@ do_compile() {
         --remap-path-prefix=${RECIPE_SYSROOT}=/ \
         --remap-path-prefix=${TMPDIR}=/opt/pdfcraft-build"
 
-    # One package, not the workspace: apps/pdfcraft (the window), apps/pdfcraft-web
-    # (a browser build), apps/pdfcraft-ocr-worker and xtask are members of the
-    # same workspace and none of them belongs on this seat yet. That the CLI's
-    # own graph needs no window library at all is read off the result: its NEEDED
-    # list came out as libgcc_s, libm and libc, nothing else.
+    # Both desktop programs, in the order upstream's own package.sh names them
+    # (`cargo build --release --locked -p pdfcraft -p pdfcraft-cli`, line 74 there).
+    # What stays out is the rest of the workspace: apps/pdfcraft-web is a WASM
+    # browser build, apps/pdfcraft-ocr-worker is the worker process the models
+    # feed, and xtask is upstream's build tooling - none of them is a program this
+    # seat runs. That the CLI needs no window library at all is read off the
+    # result rather than assumed: its NEEDED list came out as libgcc_s, libm and
+    # libc, nothing else.
     cargo build --release --locked --offline \
+        -j "${CARGO_JOBS}" \
         --target "${RUST_TARGET}" \
         --manifest-path "${S}/Cargo.toml" \
-        -p pdfcraft-cli
+        -p pdfcraft -p pdfcraft-cli
 }
 
 do_install() {
     install -d "${D}${bindir}"
     install -m 0755 "${B}/${RUST_TARGET}/release/pdfcraft-cli" "${D}${bindir}/pdfcraft-cli"
+    install -m 0755 "${B}/${RUST_TARGET}/release/pdfcraft" "${D}${bindir}/pdfcraft"
+
+    # The desktop entry, its AppStream record and the icons, staged where upstream's
+    # own package.sh puts them (its lines 84-97). The metainfo file is upstream's
+    # template with the two placeholders filled the way package.sh fills them:
+    # @VERSION@ from Cargo.toml - which is PV here - and @DATE@ from the build date,
+    # which under bitbake is SOURCE_DATE_EPOCH's date rather than this host's clock.
+    install -d "${D}${datadir}/applications" "${D}${datadir}/metainfo"
+    install -m 0644 "${S}/packaging/linux/ai.storyteller.pdfcraft.desktop" \
+        "${D}${datadir}/applications/ai.storyteller.pdfcraft.desktop"
+
+    # The entry names one thing upstream left to the launcher: which renderer
+    # the window draws with. Both halves of that choice were run on the seat,
+    # and only one of them comes back alive.
+    #
+    # Left as upstream writes it - wgpu, whose Vulkan adapter this board does
+    # have - the window starts, prints
+    #   pdfcraft: renderer: wgpu; adapter: VeriSilicon  (IntegratedGpu, Vulkan)
+    # and reaches "+2989 ms: first UI pass finished", about three seconds in. A
+    # second and a half later it is gone: "Segmentation fault", shell exit 139,
+    # and systemd keeps a ~7 M core for it in /var/lib/systemd/coredump on every
+    # attempt. Nothing in the program's own log explains the death: it is not a
+    # Rust panic (RUST_BACKTRACE=full prints nothing), and gdb on the core from
+    # the build host resolves no frame, so what dies is inside the driver.
+    #
+    # With PDFCRAFT_RENDERER=gl - upstream's own fallback, the one its comment
+    # in apps/pdfcraft/src/main.rs reserves for an old or unusual driver - the
+    # same window stays up, answers its control channel with real state
+    # ("doc": 1, "page": 1, "layout": "TwoUp"), opens the form we asked it for
+    # ("opened": "/home/weston/proof/form.pdf"), and quits on request with exit
+    # 0 and no core at all. It does report the one thing this stack cannot give
+    # it, once, and honestly:
+    #   eframe::native::glow_integration: Failed to create context using
+    #   context attributes ... raw_window_handle: Some(Wayland(...)) ...
+    #   due to error: [300c] one or more argument values are invalid
+    # which is the Vivante EGL refusing a desktop-GL context (the board advertises
+    # EGL_CLIENT_APIS OpenGL_ES only) - so the widgets and the document are there
+    # and the page pixels are not, and `ui screenshot` returns no image.
+    #
+    # The desktop entry is where a launcher reads such a thing, and the field is
+    # in the desktop-file spec, so the choice is said here rather than left to
+    # every launcher, terminal or agent that starts the app on this seat.
+    sed -i -e "/^Exec=pdfcraft/s|\$|\nEnvironment=PDFCRAFT_RENDERER=gl|" \
+        "${D}${datadir}/applications/ai.storyteller.pdfcraft.desktop"
+    build_date="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)"
+    sed -e "s/@VERSION@/${PV}/g" -e "s/@DATE@/${build_date}/g" \
+        "${S}/packaging/linux/ai.storyteller.pdfcraft.metainfo.xml.in" \
+        > "${D}${datadir}/metainfo/ai.storyteller.pdfcraft.metainfo.xml"
+
+    # Nine icons, 689 457 bytes in the source tree, and the desktop entry's
+    # `Icon=ai.storyteller.pdfcraft` resolves against exactly this hicolor tree,
+    # so the tree has to arrive named: `cp -R src dst/` renames src to dst when
+    # dst does not exist, which put these files at /usr/share/icons/64x64/... with
+    # no `hicolor` level at all, and FILES looking for ${datadir}/icons/hicolor
+    # then matched nothing - do_package called that a fatal QA error,
+    # `28 installed and not shipped files. [installed-vs-shipped]`.
+    #
+    # The next attempt added `-a` to that copy and died in the same task for the
+    # opposite reason: `-a` preserves ownership, so it preserved the uid the
+    # sources were unpacked under - 1000, the user bitbake runs as on the build
+    # host, which has no entry in the build environment's passwd database:
+    #   Exception: KeyError: 'getpwuid(): uid not found: 1000'
+    #   Path %s is owned by uid %d, gid %d, which doesn't match ...
+    # raised in process() in meta/lib/oe/sstatesig.py:660, reached from
+    # sstate_report_unihash -> OEOuthashBasic, which walks the packaged tree.
+    #
+    # So: plain `cp -R` of the source directory's *contents* into a level created
+    # by `install -d`, which is how the two lines above it already stage their
+    # files - the packaging user, and therefore the ownership on the seat, is
+    # root's either way, and only the mode has to be said.
+    install -d "${D}${datadir}/icons/hicolor"
+    cp -R "${S}/assets/app-icon/hicolor/." "${D}${datadir}/icons/hicolor/"
+    chmod -R a=rX,u+w "${D}${datadir}/icons/hicolor"
+
+    # No mime file: package.sh installs packaging/linux/ai.storyteller.pdfcraft.mime.xml
+    # into /usr/share/mime/packages, and that file as it sits in the repository is
+    # three lines - the xml declaration, an empty <mime-info> and its close tag -
+    # so it declares nothing to declare. The MIME type the app opens is already
+    # stated in the desktop entry's own MimeType= line.
 }
 
+# The desk and the window apart: the CLI's NEEDED list is libgcc_s, libm and libc
+# (measured), while the window drags the wgpu/OpenGL path behind it, and these
+# two are the largest things on this rootfs - so the seat can take one without
+# the other. FILES below is written against the same two names.
+# mime-xdg is not decoration: do_package_qa rejects the desktop entry without it -
+#   QA Issue: pdfcraft-gui: contains desktop file with key 'MimeType' but does
+#   not inhert mime-xdg: /usr/share/applications/ai.storyteller.pdfcraft.desktop
+#   [mime-xdg]
+# (the misspelling is bitbake's own) - and that entry really does carry
+# `MimeType=application/pdf`. The class this tree keeps at
+# openembedded-core/meta/classes-recipe/mime-xdg.bbclass reads the key out of every
+# packaged .desktop file, appends `update-desktop-database` to that package's
+# postinst and postrm and adds the run-time dependency on desktop-file-utils, which
+# is why the seat's association is created on install and refreshed on removal
+# instead of being left to whatever GUI notices it first. This recipe has no other
+# inherit line: its cargo tasks are written by hand, so this one class is named
+# here, next to the packaging of the file that needed it.
+inherit mime-xdg
+
+PACKAGES:append = " ${PN}-gui"
 FILES:${PN} = "${bindir}/pdfcraft-cli"
+FILES:${PN}-gui = "${bindir}/pdfcraft \
+    ${datadir}/applications/ai.storyteller.pdfcraft.desktop \
+    ${datadir}/metainfo/ai.storyteller.pdfcraft.metainfo.xml \
+    ${datadir}/icons/hicolor"

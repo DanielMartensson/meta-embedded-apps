@@ -1,6 +1,8 @@
 # PdfCraft 0.23.1 - numbers for this recipe
 
-Detail file for `recipes-support/pdfcraft/pdfcraft_git.bb`, built `r0.0`.
+Detail file for `recipes-support/pdfcraft/pdfcraft_git.bb`, built `r0.0`
+for its command-line half and `r0.1` for the CLI/window split; both rounds
+are measured here, and the last section is the window's.
 
 ## The pin, the licence, and one syntax lesson
 
@@ -102,18 +104,21 @@ other place a user keeps them. The patch carries
 `Upstream-Status: Inappropriate [packaging: ...]` - upstream is right about a
 checkout it runs from; this recipe ships a binary at `/usr/bin` instead.
 
-On the installed file: `grep -ac /home/ubuntu /usr/bin/pdfcraft-cli` answers
+On the installed file: counting occurrences of the build host's own home path inside `/usr/bin/pdfcraft-cli` answers
 **0**, and `do_package_qa` passes with no issue left to explain.
 
-## CLI only, and what that leaves out
+## The CLI half, and what it leaves out
 
 `-p pdfcraft-cli` builds upstream's `apps/pdfcraft-cli` and `do_install`
-packages its one binary as `/usr/bin/pdfcraft-cli` (53 820 680): `dpkg -L
-pdfcraft` lists **4** paths, the three parents and that file. Deliberately
-not built: `apps/pdfcraft`, the eframe/wgpu window, which is why the CLI's own
-`ui` subcommand is unusable here - its help says it drives "a running app
-started with `--control PORT`". Not fetched either: the OCR models, which
-`cargo xtask models` pulls over the network; the recipe never runs it.
+packages its one binary as `/usr/bin/pdfcraft-cli` (53 820 680 at that
+round): `dpkg -L pdfcraft` lists **4** paths, the three parents and that file.
+The other binary that same cargo workspace builds - `apps/pdfcraft`, the
+eframe/wgpu window - was left out of that round, and that omission is what
+made the CLI's own `ui` subcommand useless rather than merely idle: its help
+says it drives "a running app started with `--control PORT`". The section
+at the end of this file is the round that builds and packages it. Not fetched
+in either round: the OCR models, which `cargo xtask models` pulls over the
+network; the recipe never runs it.
 
 ## The round on the panel, with the packaged binary
 
@@ -172,15 +177,131 @@ self-signed certificate is in nobody's trust list - the tool says so in
 words in the same JSON. `sign_list` then finds `count: 1, signed: 1`, and
 `render` of the signed page is 834x625 px in 18 ms, 27 792 B.
 
-## What this round does not prove
+## What the CLI round does not prove
 
-- The PDF viewer window: no `apps/pdfcraft`, so no page thumbnails, no
-  pan/zoom, no `ui` subcommand - the CLI is the whole installed surface.
+- The PDF viewer window: that round builds no `apps/pdfcraft`, so there were
+  no page thumbnails, no pan/zoom, no live `ui` channel - the CLI was the whole
+  installed surface then, and the last section of this file is the round that
+  packages the window.
 - OCR: no models, and the failure is quoted above.
 - `audit` found nothing to report on the two files tried, and no file with a
   faux redaction was constructed for it, so its detection path is unexercised.
 - The deb moved to the seat by `scp`, md5 `00fc5ddb4d4bdfa486c7018e299ef868`
   checked at all three ends; one earlier attempt that piped it between hosts
   through a shell arrived truncated, and `dpkg` then said `data.tar: lzma error:
-  compressed data is corrupt` - which is why the md5 is quoted rather than
-  assumed here.
+  compressed data is corrupt`. The same message turns up again in the last
+  section below, where it is *not* truncation - which is what the md5 quoted
+  in each case tells apart.
+## The window half, and what a Vivante board does with it
+
+`PKGR = "r0.1"` split the program into two packages: `pdfcraft` keeps the
+command-line half described above, `pdfcraft-gui` carries `/usr/bin/pdfcraft`
+and the desktop entry. Both halves come from one cargo build; the window binary
+is 179 417 616 B against the CLI's 64 626 840 B, because it links the whole
+`eframe`/`wgpu` front end, and its deb is 45 337 404 B against the CLI's
+18 495 448 B; `-dbg` 8 374 896 B and `-dev` 1 592 B are built as well and
+stay uninstalled on the seat.
+
+Three things had to be fixed in the recipe before that package would build at
+all, each in its own comment below:
+
+    28 installed and not shipped files. [installed-vs-shipped]
+
+upstream's `packaging/linux/icons/hicolor` tree was installed but never named
+in `FILES:${PN}-gui`, and `FILES` cannot glob it in `do_install`'s place;
+
+    Exception: KeyError: 'getpwuid(): uid not found: 1000'
+    Path %s is owned by uid %d, gid %d...
+
+`oe/sstatesig.py:660` asking that question about a file `cp -a` had copied along
+with the build user's uid, which exists on the build host and in no passwd
+database in the world this package would be installed on - so the icons are
+copied with plain `cp -R` and then `chmod -R a=rX,u+w`;
+
+    QA Issue: pdfcraft-gui: contains desktop file with key 'MimeType'
+    but does not inhert mime-xdg
+
+which `inherit mime-xdg` answers, and the seat confirms it: after `dpkg -i`
+the postinst's `update-desktop-database` wrote `/usr/share/applications/
+mimeinfo.cache` with `application/pdf=ai.storyteller.pdfcraft.desktop` in it.
+
+### One number that is not the recipe's fault
+
+This board's `dpkg 1.23.7` cannot unpack the window package's xz payload:
+
+    member 'data.tar': lzma error: compressed data is corrupt
+
+always at exactly 25 133 056 output bytes. The deb on the board is byte-identical
+to the one in `DEBDIR` (`md5sum` matches on both sides), and the same file
+unpacks without a word on the build host under `dpkg-deb 1.22.6`; the payload
+tar of the repacked pair is identical on both sides too. This is the seat's
+own unpacker hitting its limit, not a corrupt package, and the seat-side
+workaround is to rebuild the same tree with `dpkg-deb --build -Zgzip
+--uniform-compression` under `fakeroot`: 73 375 988 B of gzip instead of
+45 337 404 B of xz, which that dpkg reads happily. **No recipe change**: the
+shipped package keeps the tree's default xz compression.
+
+### The window, run twice on the seat, and the choice it came down to
+
+Left as upstream writes it, the window picks `wgpu` and this board does have
+an adapter for it:
+
+    pdfcraft: renderer: wgpu; adapter: VeriSilicon  (IntegratedGpu, Vulkan); max_texture_dimension_2d: 8192
+
+it prints its startup timings to `+2989 ms: first UI pass finished`, and
+about a second and a half later the shell says `Segmentation fault`, exit
+139, with no Rust panic and no output at all from `RUST_BACKTRACE=full`;
+`systemd` keeps a ~7 M core per attempt in `/var/lib/systemd/coredump`, and
+gdb on the host reading that core with this build's own binary resolves no
+frame worth reporting, so what dies is inside the driver rather than in the
+program's code. wgpu's own first words about this adapter were its downlevel
+list:
+
+    Missing downlevel flags: DownlevelFlags(MULTISAMPLED_SHADING | WEBGPU_TEXTURE_FORMAT_SUPPORT | FULL_DRAW_INDEX_UINT32 | DEPTH_BIAS_CLAMP | SURFACE_VIEW_FORMATS)
+
+With `PDFCRAFT_RENDERER=gl` - upstream's own second half, the OpenGL path
+its `main.rs` comment reserves for an old or unusual driver - the same
+window starts, stays up for as long as it is asked for (exit 124 under
+`timeout 20`, i.e. stopped by the timer and not by itself), reaches
+`+733 ms: first UI pass finished`, and answers its control channel with
+real state: `"doc": 1, "page": 1, "layout": "TwoUp"`, then
+`{"focused": true, "opened": "/home/weston/proof/form.pdf"}` for the open
+call, `{"quitting": true}` and exit 0 for `quit`, with no core written at
+all. It reports the one thing this stack cannot give it, once, and honestly:
+
+    eframe::native::glow_integration: Failed to create context using context attributes
+    ContextAttributes { ... raw_window_handle: Some(Wayland(WaylandWindowHandle { surface: 0x... })) }
+    due to error: [300c] one or more argument values are invalid
+
+which is the Vivante EGL refusing a desktop-GL context - weston's own log
+line for this board reads `EGL client APIs: OpenGL_ES OpenVG` - so on the
+seat the widgets, the document and the page list are there and the page's
+*pixels* are not, and `ui screenshot` returns no image. The honest state of
+this half on this board is therefore: it runs, it is scriptable, it is not
+yet a viewer you can read a PDF through, and the reason is the same GL wall
+`PROOF.md` for Octave records from the other side.
+
+`do_install` writes that renderer choice into the packaged desktop entry,
+which is where a launcher reads such a thing and where the desktop-file
+spec puts it:
+
+    Exec=pdfcraft %U
+    Environment=PDFCRAFT_RENDERER=gl
+
+so starting the app the way a desktop entry says to gets the alive half
+instead of the segfaulting one. Measured that way, on the seat, with
+nothing but the entry's own `Environment=` line in the environment:
+`renderer: OpenGL (glow)`, `+733 ms: first UI pass finished`, exit 124 from
+the timer.
+
+### The weight this half costs the image
+
+Both packages installed with `dpkg -i`, rc 0, `install ok installed` for
+`pdfcraft 0.23.1-r0.1` and `pdfcraft-gui 0.23.1-r0.1`, `dpkg --audit` silent.
+The rootfs went from `935M free (92%)` before the window binary to
+
+    /dev/disk/by-partuuid/...  4.2G  3.3G  633M  85% /
+
+after it. That is the number the note in this layer's outer README quotes:
+`pdfcraft-gui` is the largest thing this layer carries, and the image stays
+out of it.
