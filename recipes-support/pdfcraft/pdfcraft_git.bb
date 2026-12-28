@@ -60,8 +60,9 @@ SRC_URI += "file://0001-leave-the-build-tree-out-of-the-model-search-path.patch"
 # PKGR: pinned like every other recipe in this layer. r0.0 was the headless CLI
 # alone; r0.1 adds the window program in its own package, and both the omission
 # of the OCR models and the split are written down here rather than left to be
-# rediscovered.
-PKGR = "r0.1"
+# rediscovered. r0.2 is the wrapper: /usr/bin/pdfcraft becomes a shell script that
+# defaults the renderer, and the program itself lives at ${libexecdir}/pdfcraft.
+PKGR = "r0.2"
 
 # No S here: in this release bitbake.conf already points S at the unpacked
 # source, and writing `S = "${UNPACKDIR}/git"` by hand is now an error at do_unpack
@@ -284,7 +285,69 @@ do_compile() {
 do_install() {
     install -d "${D}${bindir}"
     install -m 0755 "${B}/${RUST_TARGET}/release/pdfcraft-cli" "${D}${bindir}/pdfcraft-cli"
-    install -m 0755 "${B}/${RUST_TARGET}/release/pdfcraft" "${D}${bindir}/pdfcraft"
+
+    # The window program goes under ${libexecdir}, where the packaging convention
+    # puts a binary that is not meant to be typed by hand, and the name people
+    # actually type becomes a three-line promise about the renderer (see the
+    # desktop-entry block further down for what both halves do on this board).
+    install -d "${D}${libexecdir}/pdfcraft"
+    install -m 0755 "${B}/${RUST_TARGET}/release/pdfcraft" "${D}${libexecdir}/pdfcraft/pdfcraft"
+
+    # /usr/bin/pdfcraft is a shell wrapper, so that "run pdfcraft" on this seat
+    # means "run the half of it that comes back alive", without a human or a
+    # launcher having to remember the variable. Everything it sets is only filled
+    # in when the caller left it alone, so PDFCRAFT_RENDERER=wgpu still gets the
+    # wgpu half, and a real desktop session keeps its own compositor environment.
+    cat > "${WORKDIR}/pdfcraft-wrapper" <<'WRAPPER'
+#!/bin/sh
+# PdfCraft on the Watermelon Wine seat. Upstream starts the window with wgpu, and
+# on this board that path reaches its first UI pass and then dies in the Vivante
+# Vulkan driver (exit 139, a core kept for every attempt), so the default here is
+# the other half - the one upstream's own comment says can be chosen with
+# PDFCRAFT_RENDERER=gl. Set PDFCRAFT_RENDERER=wgpu to have the wgpu half anyway.
+if [ -z "$PDFCRAFT_RENDERER" ]; then
+    PDFCRAFT_RENDERER=gl
+    export PDFCRAFT_RENDERER
+fi
+# A shell reached over ssh knows nothing about the compositor drawing on the panel:
+# measured, it carries no XDG_RUNTIME_DIR and no WAYLAND_DISPLAY, and the window
+# then says it cannot find a compositor at all. Nothing here overwrites a name the
+# caller already set. weston's own environment is readable only by the user it runs
+# as, which on this seat is the same user the window belongs to.
+weston=$(pgrep -x weston 2>/dev/null | head -1)
+if [ -n "$weston" ] && [ -r "/proc/$weston/environ" ]; then
+    compositor_env=$(tr '\0' '\n' < "/proc/$weston/environ")
+    if [ -z "$XDG_RUNTIME_DIR" ]; then
+        value=$(printf '%s\n' "$compositor_env" | sed -n 's/^XDG_RUNTIME_DIR=//p' | head -1)
+        if [ -n "$value" ]; then
+            XDG_RUNTIME_DIR=$value
+            export XDG_RUNTIME_DIR
+        fi
+    fi
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+        value=$(printf '%s\n' "$compositor_env" | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)
+        if [ -n "$value" ]; then
+            DBUS_SESSION_BUS_ADDRESS=$value
+            export DBUS_SESSION_BUS_ADDRESS
+        fi
+    fi
+fi
+# WESTON's own environment carries no WAYLAND_DISPLAY either - it hands that name
+# to its children rather than holding it - so the honest source is the socket itself
+# sitting in the runtime directory (/home/weston/wayland-1 on this seat, and wayland-
+# 1.lock beside it, which the pattern below refuses).
+if [ -z "$WAYLAND_DISPLAY" ] && [ -n "$XDG_RUNTIME_DIR" ]; then
+    value=$(ls "$XDG_RUNTIME_DIR" 2>/dev/null | sed -n 's/^wayland-//p' | grep -E '^[0-9]+$' | sort -n | tail -1)
+    if [ -n "$value" ]; then
+        WAYLAND_DISPLAY=wayland-$value
+        export WAYLAND_DISPLAY
+    fi
+fi
+exec "@LIBEXEC@/pdfcraft/pdfcraft" "$@"
+WRAPPER
+    sed -e "s|@LIBEXEC@|${libexecdir}|" "${WORKDIR}/pdfcraft-wrapper" \
+        > "${D}${bindir}/pdfcraft"
+    chmod 0755 "${D}${bindir}/pdfcraft"
 
     # The desktop entry, its AppStream record and the icons, staged where upstream's
     # own package.sh puts them (its lines 84-97). The metainfo file is upstream's
@@ -320,12 +383,15 @@ do_install() {
     #   context attributes ... raw_window_handle: Some(Wayland(...)) ...
     #   due to error: [300c] one or more argument values are invalid
     # which is the Vivante EGL refusing a desktop-GL context (the board advertises
-    # EGL_CLIENT_APIS OpenGL_ES only) - so the widgets and the document are there
-    # and the page pixels are not, and `ui screenshot` returns no image.
+    # EGL_CLIENT_APIS OpenGL_ES only). What the compositor's own screenshot shows
+    # of that window is real: measured against the bare desktop, a 1440x920 area
+    # appears whose colours are 42.60% pure white and 36.20% the light panel colour
+    # egui draws pages on, so a window and a page-sized block do reach the screen.
+    # No page's ink has been proven in that block yet, and `ui screenshot` returns
+    # no image at all.
     #
-    # The desktop entry is where a launcher reads such a thing, and the field is
-    # in the desktop-file spec, so the choice is said here rather than left to
-    # every launcher, terminal or agent that starts the app on this seat.
+    # Two places say the same thing, because a launcher is not the only way this
+    # seat's window gets started. The desktop entry says it in its own field:
     sed -i -e "/^Exec=pdfcraft/s|\$|\nEnvironment=PDFCRAFT_RENDERER=gl|" \
         "${D}${datadir}/applications/ai.storyteller.pdfcraft.desktop"
     build_date="$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%d 2>/dev/null || date -u +%Y-%m-%d)"
@@ -387,6 +453,15 @@ inherit mime-xdg
 PACKAGES:append = " ${PN}-gui"
 FILES:${PN} = "${bindir}/pdfcraft-cli"
 FILES:${PN}-gui = "${bindir}/pdfcraft \
+    ${libexecdir}/pdfcraft \
     ${datadir}/applications/ai.storyteller.pdfcraft.desktop \
     ${datadir}/metainfo/ai.storyteller.pdfcraft.metainfo.xml \
     ${datadir}/icons/hicolor"
+# The 179 417 616-byte window program moved from ${bindir} to ${libexecdir}/pdfcraft
+# when the wrapper took its name, so the debugger package has to be told the same
+# thing. Without this line the .debug directory the split creates beside it is an
+# installed file no package ships, and do_package_qa answers that with its
+# installed-vs-shipped error - the same failure this recipe already met over the
+# icon tree, where FILES looked in a directory the install had not created.
+FILES:${PN}-dbg += "${libexecdir}/pdfcraft/.debug"
+

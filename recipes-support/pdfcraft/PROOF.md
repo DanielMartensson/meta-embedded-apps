@@ -274,12 +274,38 @@ all. It reports the one thing this stack cannot give it, once, and honestly:
     due to error: [300c] one or more argument values are invalid
 
 which is the Vivante EGL refusing a desktop-GL context - weston's own log
-line for this board reads `EGL client APIs: OpenGL_ES OpenVG` - so on the
-seat the widgets, the document and the page list are there and the page's
-*pixels* are not, and `ui screenshot` returns no image. The honest state of
-this half on this board is therefore: it runs, it is scriptable, it is not
-yet a viewer you can read a PDF through, and the reason is the same GL wall
-`PROOF.md` for Octave records from the other side.
+line for this board reads `EGL client APIs: OpenGL_ES OpenVG`. What the
+compositor itself sees of that window is measured rather than assumed: against
+the bare desktop a 1440x920 rectangle appears whose colours are `42.60%` pure
+white and `36.20%` the light panel colour egui draws pages on, so a window and a
+page-sized block do reach the screen.
+
+Whether the page's *content* is drawn was then settled with the app's own zoom
+rather than with a guess. `crates/ui-egui/src/control/requests.rs` takes `ui.set`
+as `key=` and `value=`, and `ui.commands` names `view.zoom.actual_size`,
+`view.zoom.in`, `view.zoom.out`, `view.fit_one_page` and `page.scale`. One window,
+one document - a page carrying a single 150 pt glyph, written through the CLI's
+`page_add_text` - and only the zoom changing, with dark pixels counted inside the
+1613x920 rectangle the compositor reports as changed:
+
+    zoom=60                near-black   0.324%   (the chrome alone)
+    zoom=200               near-black   3.005%   41.4% of the window changed
+    zoom=600               near-black  10.724%   43.9% changed
+    view.zoom.actual_size            0.783%      56.9% changed
+    view.zoom.in twice                 6.425%    54.1% changed
+
+The ink scales with the zoom the way a glyph 9.7x larger would, so the page
+content is drawn. What this half still cannot do is hand a frame to its own
+capture: `ui screenshot` answers in its own words
+
+    pdfcraft-cli: screenshot 1 timed out: no frame was presented within 8 s
+
+and that, not the drawing, is the limit the GL wall leaves behind.
+
+An earlier version of this file claimed the opposite - that "the widgets, the
+document and the page list are there and the page's *pixels* are not". That
+sentence was written from the `[300c]` warning alone, before a single screenshot
+had been measured, and it is wrong: the page is painted.
 
 `do_install` writes that renderer choice into the packaged desktop entry,
 which is where a launcher reads such a thing and where the desktop-file
@@ -293,6 +319,66 @@ instead of the segfaulting one. Measured that way, on the seat, with
 nothing but the entry's own `Environment=` line in the environment:
 `renderer: OpenGL (glow)`, `+733 ms: first UI pass finished`, exit 124 from
 the timer.
+
+### The wgpu knobs were tried, and none of them is a way through
+
+`main.rs` around line 990 ranks the adapters itself - it even asks the Wayland
+compositor which GPU it draws with, in `apps/pdfcraft/src/compositor_gpu.rs` -
+and skips that whole block when `WGPU_POWER_PREF` is set, so the environment the
+program reads was tried rather than reasoned about. Four runs on the seat, all
+ending in the same place:
+
+    WGPU_BACKEND unset      adapter: VeriSilicon (IntegratedGpu, Vulkan), 1 UI pass, dumped core
+    WGPU_BACKEND=vulkan     same
+    WGPU_POWER_PREF=high    same
+    both together           same
+
+wgpu's own first words about that adapter are the downlevel list quoted above,
+and the capability dump the vendor ships on the board, `VP_VULKANINFO_VeriSilicon__6_4_21.json`,
+explains that list: it carries `"fullDrawIndexUint32": false`,
+`"shaderStorageImageMultisample": false` and `"variableMultisampleRate": false`,
+which is the flag set wgpu says is missing. The segment itself is still unexplained
+- it is not a Rust panic, and no flag in that list moves it.
+
+### The wrapper, so a bare `pdfcraft` means the half that stays alive
+
+A desktop entry is not the only thing that starts this app, and the person at the
+keyboard types one word, so `/usr/bin/pdfcraft` became a `/bin/sh` wrapper
+(`PKGR = "r0.2"`) and the 179 417 616-byte program moved to
+`/usr/libexec/pdfcraft/pdfcraft`, where the packaging convention keeps a binary
+nobody types by hand. `FILES:${PN}-gui` gained `${libexecdir}/pdfcraft` and
+`FILES:${PN}-dbg` gained `${libexecdir}/pdfcraft/.debug` - the second line is
+the installed-vs-shipped error this recipe already met once over the icon tree.
+
+The wrapper sets one thing and fills in three:
+
+    PDFCRAFT_RENDERER=gl                       unless the caller named a renderer
+    XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS  from the running weston's own environ
+    WAYLAND_DISPLAY                            from the socket in that directory
+
+The last line exists because weston's own environment carries no `WAYLAND_DISPLAY`
+at all. Read as the user weston runs as, `/proc/<weston pid>/environ` gives
+
+    DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+    XDG_RUNTIME_DIR=/home/weston
+
+and nothing else relevant: weston hands the display name to its children rather
+than holding it, so the honest source is the socket sitting in that directory,
+`/home/weston/wayland-1`, with `wayland-1.lock` beside it, which the pattern used
+refuses. That file is `-r-------- weston weston`: readable by the user weston runs
+as, which on this seat is the user the window belongs to, and empty for root.
+
+Measured with the wrapper put in place by hand, before the package arrived, as
+user weston over ssh with `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`,
+`DBUS_SESSION_BUS_ADDRESS` and `PDFCRAFT_RENDERER` all removed: `command -v pdfcraft`
+resolves to `/bin/pdfcraft` (this rootfs has `/bin` as a symlink onto `/usr/bin`
+and has no `/usr/local/bin` at all, which is why the first attempt at this had
+`mkdir -p /usr/local/bin` added to it), the log says `renderer: OpenGL (glow)`
+then `+765 ms: first UI pass finished`, the process is alive at 11 s with
+`VmRSS: 138712 kB`, and the shell reports `exit=143` - the TERM sent to stop it,
+not a crash. `timeout 12 sh -x` over the same bare environment shows the wrapper's
+assignments before its `exec` line, and `PDFCRAFT_RENDERER=wgpu` still reaches the
+other half, since the wrapper only fills names the caller left alone.
 
 ### The weight this half costs the image
 

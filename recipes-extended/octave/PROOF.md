@@ -196,13 +196,113 @@ toolkit is chosen at run time. `scripts/plot/util/graphics_toolkit.m` lines
 gnuplot is the toolkit new figures get without a single call to `graphics_tool`
 anywhere.
 
+### What the front end would need, read out of the release being built
+
+The tarball this recipe builds was unpacked on the build host and read rather
+than reasoned about. Three things came out of it.
+
+`configure.ac` accepts a Qt 6 front end - line 1988 in the Qt block is
+
+    QT_VERSIONS="6 5"
+
+so this is not a release that only knows Qt 5, and `meta-qt6` is in this layer's
+neighbourhood, so a Qt is buildable here at all. Where the front end lives in
+this release is not `src/qt` - that directory does not exist in the 11.3.0
+archive at all, `tar -tzf octave-11.3.0.tar.gz | grep -c src/qt/` answering `0` -
+it is `libgui/`, with `octave-11.3.0/libgui/graphics/qt-graphics-toolkit.cc` as
+the toolkit's entry and `octave-11.3.0/src/main-gui.cc` as the second `main`.
+
+What it insists on is desktop OpenGL, twice over. `m4/acinclude.m4`'s
+`OCTAVE_CHECK_LIB_OPENGL` checks the headers `GL/gl.h`, `OpenGL/gl.h` then
+`GL/glu.h`, and its probe program is
+
+    GLint par; glGetIntegerv (GL_VIEWPORT, &par);
+
+and `libgui/graphics/GLCanvas.{cc,h}` is the widget every figure window embeds.
+The recipe's own configure line, from `log.do_configure`, says what this build
+was told:
+
+    --without-qt --without-opengl --without-fltk
+
+and the summary it printed is `Build Octave Qt GUI: no`, with the warning
+quoted above sitting beside it. So the GUI half is switched off here for the
+reason the wall below gives, and switching it on would mean handing this
+machine a desktop `libGL` and a desktop-GL context.
+
+### Reading the front end itself, to be sure the wall is real and not a flag
+
+The release's own header decides what the front end compiles against.
+`octave-11.3.0/libinterp/corefcn/oct-opengl.h`, lines 31-48:
+
+    #if defined (HAVE_OPENGL)
+    #  if defined (HAVE_GL_GL_H)
+    #    include <GL/gl.h>
+    ...
+    #  if defined (HAVE_GL_GLU_H)
+    #    include <GL/glu.h>
+    ...
+    #  if defined (HAVE_GL_GLEXT_H)
+    #    include <GL/glext.h>
+
+There is no `#else` branch for a GL ES build: this release has one GL front end,
+and it is desktop GL. Two more pieces of the same half, read from this release
+rather than assumed:
+
+* `libgui/graphics/GLCanvas.h` includes `QOffscreenSurface`, `QOpenGLContext`,
+  `QOpenGLFramebufferObject` and `QOpenGLWidget`, and `qopengl-functions.h` holds
+  a `QOpenGLFunctions_1_1 m_glfcns` member (line 451) - Qt's own fixed-function
+  compatibility binding, which asks the driver for a desktop-GL context; this
+  board's EGL answers `OpenGL_ES OpenVG` and refuses that request, the same
+  `[300c]` refusal PdfCraft's OpenGL half meets and survives.
+* `configure.ac` line 2145 needs `gl2ps.h` to print OpenGL graphics, with its
+  own warning "gl2ps library not found.  Printing of OpenGL graphics will be
+  disabled." This tree has no gl2ps recipe: the only thing by that name in any
+  layer is `openembedded-core/meta/files/common-licenses/GL2PS`, a licence text.
+
+And the failure is a warning, not an error: `configure.ac` 1924-1927 reads
+
+    OCTAVE_CHECK_LIB_OPENGL
+    if test -z "$OPENGL_LIBS"; then
+      warn_opengl_libs="OpenGL libs (GL and GLU) not found.  OpenGL graphics will be disabled."
+
+so `--with-qt` on this machine would build a Qt front end whose graphics canvas
+is not compiled at all. That is why the recipe says `--without-qt`: a front end
+with no canvas is not a GUI worth shipping, and the lines above name what would
+have to arrive first - a desktop `libGL` with its headers for cortexa35, and
+gl2ps. What is already there needs no apology: `dpkg -l` on the seat lists
+`qtbase 6.11.3-r0.0`, and `/usr/lib/libQt6Core.so.6.11.3` is on disk, so Qt 6
+itself is not the missing half.
+
 ### Why the sentence about OpenGL is not going to be fixed here
 
-`openembedded-core/meta/recipes-graphics/mesa/mesa-gl.bb` is the only recipe
-in this whole tree that provides `virtual/libgl`, and it is not built here:
-its own `SUMMARY += " (OpenGL only, no EGL/GLES)"`, its comment says "At
-least one DRI rendering engine is required to build mesa", and the engine it
-appends is added only for x86, x86-64 and i686. Its `PLATFORMS` come from
+`openembedded-core/meta/recipes-graphics/mesa/mesa-gl.bb` is the recipe this
+stack would get a desktop GL from, and it is not built here: its own
+`SUMMARY += " (OpenGL only, no EGL/GLES)"`, its comment says "At least one DRI
+rendering engine is required to build mesa", and the engine it appends is added
+only for x86, x86-64 and i686.
+
+It is pinned to that provider by the vendor's machine include,
+`meta-st/meta-st-stm32mp/conf/machine/include/gpu_vivante.inc` line 47:
+
+    PREFERRED_PROVIDER_virtual/libgl ?= "${@bb.utils.contains('PREFERRED_PROVIDER_virtual/egl','mesa','mesa','mesa-gl',d)}"
+
+and because this machine's `virtual/egl` is the Vivante userland rather than
+`mesa`, the pin resolves to `mesa-gl`. Asking for the other Mesa in this tree
+gets that answer back verbatim:
+
+    $ bitbake mesa
+    ERROR: Nothing PROVIDES 'mesa'
+    mesa was skipped: PREFERRED_PROVIDER_virtual/libgl set to mesa-gl, not mesa
+
+The other recipe does exist - `mesa/mesa.bb`, `PV = "26.0.5"`, meson-based,
+its `GLPROVIDES` line holding `virtual/libgl` whenever `opengl` is in
+`PACKAGECONFIG`, which `DISTRO_FEATURES = "opengl wayland"` turns on - so the
+desktop-GL half is not absent from this tree, only not the provider this machine
+picks. Overriding that pin is a machine-level decision rather than a line in
+this recipe, and it has not been measured here: Mesa 26.0.5 cross-built for
+cortexa35 with `-Dopengl=true`, then asked to be handed a context by the Vivante
+driver, is a chain nothing in this layer has run, on an image already at 85% of
+its rootfs. Its `PLATFORMS` come from
 `filter('PACKAGECONFIG','x11 wayland')`, and the GLU half this stack has at
 all, `meta/recipes-graphics/mesa/libglu_9.0.3.bb`, declares
 `REQUIRED_DISTRO_FEATURES = "x11 opengl"` while this distro runs
