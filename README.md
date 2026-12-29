@@ -15,7 +15,6 @@ page is only the index.
 | `mtPaint` | A pixel paint program | recipes-graphics | wrynose |
 | `FeatherPad` | A text and code editor | recipes-qt | wrynose |
 | `Gnumeric` | A spreadsheet, on its own GOffice library | recipes-gnome | wrynose |
-| `GNU Octave` | A numerical language, command-line interpreter | recipes-extended | wrynose |
 | `PdfCraft` | A PDF desk suite in Rust | recipes-support | wrynose |
 
 Each application's own `README`-level detail - what was measured, what did
