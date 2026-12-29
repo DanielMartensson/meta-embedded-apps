@@ -380,6 +380,58 @@ not a crash. `timeout 12 sh -x` over the same bare environment shows the wrapper
 assignments before its `exec` line, and `PDFCRAFT_RENDERER=wgpu` still reaches the
 other half, since the wrapper only fills names the caller left alone.
 
+### The r0.2 package on the board, measured
+
+`bitbake pdfcraft` for the wrapper recipe came back `rc=0` with no `ERROR` and
+no `QA Issue` line at all, and produced
+
+    pdfcraft-gui_0.23.1-r0.2_arm64.deb   45 334 032 B
+    pdfcraft_0.23.1-r0.2_arm64.deb       18 495 444 B
+    pdfcraft-dbg_0.23.1-r0.2_arm64.deb    8 340 828 B
+    pdfcraft-dev_0.23.1-r0.2_arm64.deb        1 592 B
+
+with the GUI package's own file list showing exactly the two names the wrapper
+story needs: `./usr/bin/pdfcraft` at 2 252 B and `./usr/libexec/pdfcraft/pdfcraft`
+at 179 417 616 B, and `dpkg-deb -I` listing `Depends: desktop-file-utils, libc6,
+libgcc1` - no GL dependency entered, which is what the `--without-opengl` half
+of that file's argument is about.
+
+Installed over the tree where the same wrapper had been placed by hand:
+`dpkg -i` both packages, `Unpacking pdfcraft-gui (0.23.1-r0.2) over
+(0.23.1-r0.1)`, `Setting up` both, `dpkg -l` now showing `0.23.1-r0.2` for both,
+`dpkg --audit` silent, and the files on disk
+
+    /usr/bin/pdfcraft                     2 252 B  root root
+    /usr/libexec/pdfcraft/pdfcraft    179 417 616 B  root root
+    /usr/bin/pdfcraft-cli              64 626 840 B  root root
+
+with the installed wrapper's own last line being `exec "/usr/libexec/pdfcraft/pdfcraft" "$@"`
+and its md5 `0209e4e66363ee2f`, against the hand-placed file's `8f2ccd761683928e`
+(2 244 B): the packaged one carries the comment block, so they differ, and after
+this install the board matches the package instead of the hand edit.
+
+Then a bare run as user weston with `WAYLAND_DISPLAY`, `XDG_RUNTIME_DIR`,
+`DBUS_SESSION_BUS_ADDRESS` and `PDFCRAFT_RENDERER` removed from the environment:
+`command -v pdfcraft` resolves to `/bin/pdfcraft`, the log says `renderer: OpenGL
+(glow)` and `+791 ms: first UI pass finished`, the process is alive at 11 s at
+`VmRSS: 154184 kB`, and `grep -ci Segmentation` on its log answers `0`. In a
+second block taken with the compositor, the desktop with that window up is
+`ea4ae4e8e3bfe24b` and with it closed, in the same run, `95cd7a2c5493912c` -
+the picture changes when the window is there and comes back when it is not.
+
+### One wart of the seat-side repack, and how it was closed
+
+The board's `dpkg 1.23.7` still cannot read this package's xz payload, so
+`dpkg-deb -x` plus `dpkg-deb --build -Zgzip` on the build host remains the
+transfer route (73 377 976 B and 28 270 020 B rather than 45 334 032 B and
+18 495 444 B). That round trip used to carry the build host's own numeric owner:
+the installed files came out `weston weston`, because uid 1000 is weston on the
+board. Wrapping the repack in `fakeroot` - `fakeroot sh -c "chown -R 0:0 …;
+dpkg-deb --build -Zgzip …"`, `/usr/bin/fakeroot` is on the build host - makes the
+payload `root/root` again, and the second install shows `root root` on all three
+files. Nothing in the recipe changes for this: the recipe's own `.deb` has always
+been `root/root`.
+
 ### The weight this half costs the image
 
 Both packages installed with `dpkg -i`, rc 0, `install ok installed` for
@@ -388,6 +440,10 @@ The rootfs went from `935M free (92%)` before the window binary to
 
     /dev/disk/by-partuuid/...  4.2G  3.3G  633M  85% /
 
-after it. That is the number the note in this layer's outer README quotes:
-`pdfcraft-gui` is the largest thing this layer carries, and the image stays
-out of it.
+after it. Re-measured after the r0.2 install, with the rest of this layer's
+applications also on the board, the same rootfs reports
+
+    /dev/disk/by-partuuid/...  4.2G  3.4G  604M  85% /
+
+and that is the number the note in this layer's outer README quotes: `pdfcraft-gui`
+is the largest thing this layer carries, and the image stays out of it.
