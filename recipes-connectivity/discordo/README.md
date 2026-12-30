@@ -64,11 +64,16 @@ a plain pipe with no terminal attached exits with `failed to init screen: open
 
 ## Voice
 
-Discordo joins a voice channel muted by default. `Alt+V` toggles mute (and
-unmute), `Alt+D` toggles deafen, `Alt+L` leaves voice, and `Ctrl+.` shows the
-full keybind help. Once in a channel the client opens a playback stream on the
-default PipeWire sink, and unmuting opens a capture stream on the default
-source.
+Discordo joins a voice channel muted by default. Once in a channel the client
+opens a playback stream on the default PipeWire sink, and unmuting opens a
+capture stream on the default source.
+
+```
+Alt+V   toggle mute / unmute
+Alt+D   toggle deafen
+Alt+L   leave the voice channel
+Ctrl+.  show the full keybind help
+```
 
 On this board the onboard STM32MP25 audio controller has playback only; a USB
 headset adds both playback and capture. The seat's `/etc/asound.conf` pins the
