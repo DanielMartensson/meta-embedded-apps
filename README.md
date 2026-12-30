@@ -12,6 +12,7 @@ meant to be read from.
 | Application | What it does |
 | --- | --- |
 | [Litecord](https://github.com/Ak4ai/Litecord) | Lightweight discord client |
+| [Discordo](https://github.com/ayn2op/discordo) | Discord client in a terminal: login by password, QR code or token, with voice compiled in and using the seat's audio stack |
 | [NanoBrowser](https://github.com/DanielMartensson/NanoBrowser) | Minimal QML browser with QtWebEngine |
 | [AbiWord](https://gitlab.gnome.org/World/AbiWord) | GTK+3 word processor: a document read and written through libgsf and wv, `--to=` conversion, `--geometry`, printing; its window, its page and the ink of the document's own text lines are measured on the panel |
 | [YtGst](https://github.com/DanielMartensson/YtGst) | YouTube client on GStreamer + yt-dlp with V4L2 hardware decode |
@@ -35,7 +36,7 @@ These layers must be present on `BBLAYERS` to build this layer:
 
 ## Build-side requirements
 
-One of these applications needs something that cannot live in its own recipe:
+Some of these applications need something that cannot live in their own recipe:
 
 - **PdfCraft needs a Rust newer than this stack carries.** Its workspace asks
   for `rust-version = "1.95"` and edition 2024; `meta-rust-bin`'s prebuilt
@@ -44,6 +45,13 @@ One of these applications needs something that cannot live in its own recipe:
   (`recipes-devtools/rust/`), which stages official rustc, cargo and `rust-std`
   for the build host and the seat under `tmp/` and installs nothing into a
   sysroot; the pdfcraft recipe puts it on its `PATH` for its two cargo tasks.
+- **Discordo needs a Go newer than this stack carries.** Its `go.mod` asks for
+  Go 1.27 while the stack's `openembedded-core` carries Go 1.26.8, and an older
+  Go refuses the module before compiling it. This layer therefore carries
+  `go-1.27.5-host.bb` (`recipes-devtools/go/`), which stages the official host
+  Go under `tmp/` and installs nothing into a sysroot or image; the discordo
+  recipe builds with it and uses the stack's target C compiler for the cgo
+  voice path.
 - Hunspell is installed as FeatherPad's spell-checker, but no dictionary is:
   `meta-oe`'s `hunspell-dictionaries.bb` is not built here, so the spell-check
   path has nothing to check against. Say so in the recipe if it matters;
@@ -54,5 +62,5 @@ One of these applications needs something that cannot live in its own recipe:
 Add the layer to `BBLAYERS` and build the applications:
 
 ```bash
-bitbake litecord nanobrowser abiword ytgst kodi kodi-gst-player gimp mtpaint featherpad gnumeric pdfcraft
+bitbake litecord nanobrowser abiword ytgst kodi kodi-gst-player gimp mtpaint featherpad gnumeric pdfcraft discordo
 ```

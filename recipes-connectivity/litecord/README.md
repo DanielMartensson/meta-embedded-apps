@@ -99,11 +99,13 @@ board. PROOF.md's limits say where the claim stops.
 
 ## What it replaces
 
-`recipes-apps/discordo/` - a terminal Discord client - is gone from this
-branch. It needed a TUI in a terminal that speaks the kitty graphics protocol
-to show a picture; this client draws its own window and plays its own voice,
-so the seat needs neither the terminal nor the protocol. `dpkg -r discordo`
-takes it off a seat that still has it.
+`recipes-apps/discordo/` - an older terminal Discord client that wanted a TUI
+with the kitty graphics protocol for pictures - was removed from this branch
+when Litecord arrived. A terminal client is back as
+`recipes-connectivity/discordo/` (new upstream, voice compiled in, drawing in
+a plain terminal), so Litecord and Discordo now sit side by side: Litecord
+draws its own window, Discordo runs in a terminal. `dpkg -r discordo` still
+takes Discordo off a seat that carries it.
 
 ## Files
 

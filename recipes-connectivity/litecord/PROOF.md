@@ -202,7 +202,7 @@ so the window's pixels are not claimed here - the log's own words about
 showing the window, and the process living on the compositor for the length
 of the run, is all this record has.
 
-## Discordo, removed
+## Discordo, removed, and later returned
 
 `git rm -r recipes-apps/discordo` took the recipe, its README and PROOF and
 its 21-module vendor tarball (`files/discordo-vendor.tar.gz`) out of
@@ -218,6 +218,12 @@ below is where the change is recorded.
 On the seat: `dpkg -r discordo` answered `Removing discordo
 (0.1-r0.01)`, and `dpkg -l | grep -cE "discordo|litecord"`
 then answers 1: litecord, and no discordo.
+
+Discordo returned later as `recipes-connectivity/discordo/` - the current
+upstream, pinned to `main`, with voice compiled in and drawing in a plain
+terminal; that recipe's README and PROOF record it. The removal above stands
+as the history of that round, and this branch now carries both Discord
+clients.
 
 
 ## The voice round: r0.03 and r0.04
