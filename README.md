@@ -7,6 +7,7 @@ page is only the index.
 | Application | Description | Recipe folder | Branches |
 | --- | --- | --- | --- |
 | `Litecord` | A lightweight client for Discord | recipes-connectivity | scarthgap, wrynose |
+| `Discordo` | A Discord client that runs in a terminal | recipes-connectivity | wrynose |
 | `NanoBrowser` | A lightweight Qt web browser for embedded system | recipes-connectivity | scarthgap, wrynose |
 | `AbiWord` | A lightweight word processor | recipes-gnome | scarthgap, wrynose |
 | `GIMP` | An image editor, as a `.bbappend` over `meta-gnome` | recipes-gimp | wrynose |
