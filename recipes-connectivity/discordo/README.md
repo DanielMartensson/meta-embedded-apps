@@ -40,7 +40,10 @@ ssh root@192.168.1.x 'dpkg -i /tmp/discordo_0.1+git0+8d7e75456d-r0.01_arm64.deb'
 ```
 discordo                        # the login screen: Password | QR | Token tabs
 discordo -log-level debug       # same, with debug logging
+discordo -config-path <file>    # use another config file
+discordo -log-path <file>       # write the log somewhere else
 discordo -version               # built from source: answers v0.0.0-dev
+DISCORDO_TOKEN=<token> discordo # supply a token and skip the login screen
 ```
 
 Started with no token in the environment or keyring the client shows the login
@@ -62,6 +65,70 @@ Wayland terminal window; over ssh a pty is enough. `tcell` opens `/dev/tty`, so
 a plain pipe with no terminal attached exits with `failed to init screen: open
 /dev/tty: no such device or address`.
 
+## Keys
+
+These are the default keybinds; `Ctrl+.` shows the full list, and they can be
+changed in `config.toml`.
+
+Login screen:
+
+```
+Ctrl+L  next tab (Password -> QR -> Token)
+Ctrl+H  previous tab
+```
+
+Global:
+
+```
+Ctrl+.  show or hide the full keybind help
+Alt+.   show or hide the compact help bar
+Ctrl+C  quit (asks to confirm)
+Ctrl+Z  suspend the client
+Ctrl+D  log out
+Ctrl+K  open the channels picker
+Alt+G   show or hide the guilds tree
+Alt+M   show or hide the members tree
+Ctrl+G  focus the guilds tree
+Ctrl+Y  focus the members tree
+Ctrl+T  focus the messages list
+Ctrl+I  focus the composer
+Ctrl+H  focus the previous pane
+Ctrl+L  focus the next pane
+```
+
+Messages (when the messages list has focus):
+
+```
+Up/k     select the previous message
+Down/j   select the next message
+Home/g   first message
+End/G    last message
+R        reply to the selected message
+r        reply and mention its author
+s        select the message it replies to
+e        edit your selected message
+d        delete the selected message (asks to confirm)
+a        add a reaction
+o        open an attachment
+O        open an attachment or link in the browser
+p        play or pause a voice message
+y/u/i    copy text / URL / message ID (needs a clipboard)
+Esc      cancel a reply or edit
+```
+
+Composer:
+
+```
+Enter        send
+Shift+Enter  new line
+Up           edit your last message when the composer is empty
+Esc          cancel a reply
+Tab          complete a username mention
+Ctrl+E       open the message in an external editor
+Ctrl+\       open the file picker for an attachment
+Ctrl+U       undo
+```
+
 ## Voice
 
 Discordo joins a voice channel muted by default. Once in a channel the client
@@ -72,7 +139,9 @@ capture stream on the default source.
 Alt+V   toggle mute / unmute
 Alt+D   toggle deafen
 Alt+L   leave the voice channel
-Ctrl+.  show the full keybind help
+v       join or leave the highlighted voice channel in the guilds tree
+> / <   turn the highlighted voice member up / down in the guilds tree
+0       mute or unmute the highlighted voice member in the guilds tree
 ```
 
 On this board the onboard STM32MP25 audio controller has playback only; a USB
@@ -111,6 +180,6 @@ seat's window client; Discordo sits beside it as the terminal client.
 
 ```
 discordo_git.bb   the recipe: the commit pin, the host Go toolchain, go mod download in do_configure, the cgo voice build
-README.md         this file: load, use, voice, limits
+README.md         this file: load, use, keys, voice, limits
 PROOF.md          the pin, the toolchain, the module fetch, the build's answers, the seat run, the audio graph
 ```
